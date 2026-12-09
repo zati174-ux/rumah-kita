@@ -32,9 +32,9 @@ export function initRestock(c) {
   }
 
   function shopView() {
-    const rows = shop.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || a.name.localeCompare(b.name)).map(s => `<div class="row ${s.done ? 'done' : ''}"><button class="chk ${s.done ? 'on' : ''}" data-a="sb" data-v="${s.id}">${s.done ? '✓' : ''}</button><div class="grow" data-a="se" data-v="${s.id}"><b>${c.esc(s.name)}</b><span class="mu">${c.meta([s.qty + ' ' + s.unit, s.category, s.note && c.esc(s.note), 'added by ' + c.nameOf(s.addedBy), s.source === 'low-stock' ? 'low stock' : ''])}</span></div>${s.link ? `<a class="tag p" href="${c.esc(href(s.link))}" target="_blank" rel="noopener">🔗 ${c.esc(site(s.link))}</a>` : ''}${s.done ? `<button class="tag" style="border:0" data-a="ts" data-v="${s.id}">+ stock</button>` : ''}</div>`).join('');
+    const rows = shop.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || a.name.localeCompare(b.name)).map(s => `<div class="row ${s.done ? 'done' : ''}"><button class="chk ${s.done ? 'on' : ''}" data-a="sb" data-v="${s.id}">${s.done ? '✓' : ''}</button><div class="grow" data-a="se" data-v="${s.id}"><b>${c.esc(s.name)}</b><span class="mu">${c.meta([s.qty + ' ' + s.unit, s.category, s.note && c.esc(s.note), 'added by ' + c.nameOf(s.addedBy), s.source === 'low-stock' ? 'low stock' : ''])}</span></div>${s.link ? `<a class="tag p" href="${c.esc(href(s.link))}" target="_blank" rel="noopener">🔗 ${c.esc(site(s.link))}</a>` : ''}${s.done ? (s.stocked ? '<span class="tag">✓ in stock</span>' : `<button class="tag" style="border:0" data-a="ts" data-v="${s.id}">+ stock</button>`) : ''}</div>`).join('');
     const nDone = shop.filter(s => s.done).length;
-    return `<div class="pills">${QUICK.map((q, i) => `<button class="pill" data-a="qa" data-v="${i}">+ ${c.esc(q[0])}</button>`).join('')}</div><div class="card">${rows || '<p class="mu">Your list is empty. Tap a quick-add above, or + Add item.</p>'}${nDone ? `<button class="btn g" data-a="clr">Clear ${nDone} bought item${nDone > 1 ? 's' : ''}</button>` : ''}</div><p class="mu">After buying, tick an item and tap <b>+ stock</b> to move it into your inventory.</p>`;
+    return `<div class="pills">${QUICK.map((q, i) => `<button class="pill" data-a="qa" data-v="${i}">+ ${c.esc(q[0])}</button>`).join('')}</div><div class="card">${rows || '<p class="mu">Your list is empty. Tap a quick-add above, or + Add item.</p>'}${nDone ? `<button class="btn g" data-a="clr">Clear ${nDone} bought item${nDone > 1 ? 's' : ''}</button>` : ''}</div><p class="mu">Tick an item when you buy it and it is added to your inventory automatically. Untick to undo.</p>`;
   }
 
   function shopSheet(s) {
@@ -47,13 +47,34 @@ export function initRestock(c) {
     }, s && (() => deleteDoc(dref('shopping', s.id)).catch(err)));
   }
 
+  // Adds (sign = 1) or takes back (sign = -1) a bought item in the inventory
+  function stockIn(s, sign) {
+    const q = (+s.qty || 0) * sign, today = c.ymd(new Date());
+    const have = inv.find(i => i.name.toLowerCase() === s.name.toLowerCase() && i.unit === s.unit);
+    if (have) {
+      const n = Math.max(0, (+have.qty || 0) + q);
+      updateDoc(dref('inventory', have.id), {qty: n, ...(sign > 0 ? {purchased: today} : {}), history: note(have, `${sign > 0 ? 'bought' : 'undo bought'} ${s.qty} (${have.qty} → ${n})`), updatedBy: uid(), updatedAt: serverTimestamp()}).catch(err);
+    } else if (sign > 0) {
+      addDoc(col('inventory'), {name: s.name, category: s.category, location: LOC_OF[s.category] || 'Kitchen', qty: +s.qty || 1, unit: s.unit, expiry: '', purchased: today, low: 0, note: s.note || '', history: [{d: today, by: uid(), t: `bought ${s.qty} ${s.unit}`}], createdBy: uid(), createdAt: serverTimestamp()}).catch(err);
+    }
+  }
+
+  // Ticking an item = bought: it goes into the inventory automatically. Unticking undoes it.
+  function bought(id) {
+    const s = shop.find(x => x.id === id);
+    if (!s) return;
+    const buy = !s.done;
+    updateDoc(dref('shopping', id), {done: buy, stocked: buy, updatedBy: uid(), updatedAt: serverTimestamp()}).catch(err);
+    if (buy) { stockIn(s, 1); c.toast('Bought ✓ Added to your inventory'); }
+    else if (s.stocked) stockIn(s, -1);
+  }
+
+  // For items ticked in an earlier version that never reached the inventory
   function toStock(id) {
     const s = shop.find(x => x.id === id);
     if (!s) return;
-    const have = inv.find(i => i.name.toLowerCase() === s.name.toLowerCase() && i.unit === s.unit);
-    if (have) updateDoc(dref('inventory', have.id), {qty: (+have.qty || 0) + (+s.qty || 0), purchased: c.ymd(new Date()), history: note(have, `+${s.qty} bought (${have.qty} → ${(+have.qty || 0) + (+s.qty || 0)})`), updatedBy: uid(), updatedAt: serverTimestamp()}).catch(err);
-    else addDoc(col('inventory'), {name: s.name, category: s.category, location: LOC_OF[s.category] || 'Kitchen', qty: +s.qty || 1, unit: s.unit, expiry: '', purchased: c.ymd(new Date()), low: 0, note: s.note || '', history: [{d: c.ymd(new Date()), by: uid(), t: `added ${s.qty} ${s.unit} from shopping`}], createdBy: uid(), createdAt: serverTimestamp()}).catch(err);
-    deleteDoc(dref('shopping', id)).catch(err);
+    stockIn(s, 1);
+    updateDoc(dref('shopping', id), {stocked: true}).catch(err);
     c.toast('Added to your inventory ✓');
   }
 
@@ -62,10 +83,10 @@ export function initRestock(c) {
     const low = inv.filter(isLow), soon = inv.filter(i => { const d = daysLeft(i); return d !== null && d <= 3; });
     const list = inv.filter(i => loc === 'All' || i.location === loc).sort((a, b) => (a.expiry || '9999') < (b.expiry || '9999') ? -1 : 1);
     const rows = list.map(i => {
-      const d = daysLeft(i), tags = (isLow(i) ? '<span class="tag p">Low</span> ' : '') + (d !== null && d < 0 ? '<span class="tag p" style="color:#d9534f">Expired</span>' : d !== null && d <= 3 ? '<span class="tag p" style="color:#d9534f">Soon</span>' : '');
-      return `<div class="row"><span class="ic">${ICO[i.location] || '🍳'}</span><div class="grow" data-a="ie" data-v="${i.id}"><b>${c.esc(i.name)}</b><span class="mu">${c.meta([i.qty + ' ' + i.unit, i.location, i.expiry && 'exp ' + dmy(i.expiry)])}</span>${tags}</div><button class="qb" data-a="ia" data-v="${i.id}|-1">−</button><button class="qb" data-a="ia" data-v="${i.id}|1">+</button></div>`;
+      const d = daysLeft(i), tags = (isLow(i) ? '<span class="tag" style="background:rgba(217,83,79,.14);color:#d9534f">Low stock</span> ' : '') + (d !== null && d < 0 ? '<span class="tag" style="background:rgba(217,83,79,.14);color:#d9534f">Expired</span>' : d !== null && d <= 3 ? '<span class="tag" style="background:rgba(217,83,79,.14);color:#d9534f">Expires soon</span>' : '');
+      return `<div class="row"><span class="ic">${ICO[i.location] || '🍳'}</span><div class="grow" data-a="ie" data-v="${i.id}"><b>${c.esc(i.name)}</b><span class="mu">${c.meta([isLow(i) ? `<span style="color:#d9534f;font-weight:700">${i.qty} ${i.unit}</span>` : i.qty + ' ' + i.unit, i.location, i.expiry && (d !== null && d <= 3 ? `<span style="color:#d9534f;font-weight:700">exp ${dmy(i.expiry)}</span>` : 'exp ' + dmy(i.expiry))])}</span>${tags}</div><button class="qb" data-a="ia" data-v="${i.id}|-1">−</button><button class="qb" data-a="ia" data-v="${i.id}|1">+</button></div>`;
     }).join('');
-    const alert = (low.length || soon.length) ? `<div class="card"><b>⚠️ Needs attention</b><p class="mu" style="margin:4px 0">${c.meta([low.length && low.length + ' running low', soon.length && soon.length + ' expiring soon or expired'])}</p>${low.length ? '<button class="btn" data-a="low">Add low-stock items to shopping list</button>' : ''}</div>` : '';
+    const alert = (low.length || soon.length) ? `<div class="card"><b style="color:#d9534f">⚠️ Needs attention</b><p style="margin:4px 0;font-size:13px;color:#d9534f">${c.meta([low.length && low.length + ' running low', soon.length && soon.length + ' expiring soon or expired'])}</p>${low.length ? '<button class="btn" data-a="low">Add low-stock items to shopping list</button>' : ''}</div>` : '';
     return `${alert}${c.pills(['All', ...LOCS], loc, 'loc')}<div class="card">${rows || '<p class="mu">Nothing here yet. Tap + Add to stock.</p>'}<p class="mu">Use − and + to change quantities quickly. Tap a name to edit.</p></div>`;
   }
 
@@ -112,7 +133,7 @@ export function initRestock(c) {
       rt: v => { rt = v; c.redraw(); },
       loc: v => { loc = v; c.redraw(); },
       qa: v => { const q = QUICK[+v]; c.toast(addShop({name: q[0], category: q[1], qty: q[2], unit: q[3]})); },
-      sb: id => { const s = shop.find(x => x.id === id); if (s) updateDoc(dref('shopping', id), {done: !s.done, updatedBy: uid(), updatedAt: serverTimestamp()}).catch(err); },
+      sb: bought,
       se: id => shopSheet(shop.find(x => x.id === id)),
       newshop: () => shopSheet(),
       ts: toStock,
