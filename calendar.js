@@ -21,6 +21,11 @@ export function initCalendar(c) {
   const uid = () => c.user().uid;
   const opt = (a, sel) => a.map(x => `<option ${x === sel ? 'selected' : ''}>${x}</option>`).join('');
   const dmy = d => { const x = P(d); return x.getDate() + ' ' + MN[x.getMonth()]; };
+  // Shared, or personal for either of you
+  const ownerOpts = e => {
+    const own = e && e.visibility === 'personal' ? (e.owner || e.createdBy) : '';
+    return `<option value="shared" ${e && e.visibility !== 'personal' ? 'selected' : ''}>Shared</option>` + Object.keys(c.people()).sort().map(u => `<option value="p:${u}" ${own === u ? 'selected' : ''}>Personal – ${c.esc(c.nameOf(u))}</option>`).join('');
+  };
   const today0 = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
 
   // Does event e happen on day k? (handles yearly, monthly and weekly repeats)
@@ -67,7 +72,7 @@ export function initCalendar(c) {
   // ----- Screens -----
   function evRow(e) {
     const [ic] = CATS[e.category] || CATS.Other, cancelled = e.status === 'Cancelled', done = e.status === 'Completed';
-    const who = e.visibility === 'personal' ? 'Personal · ' + c.nameOf(e.createdBy) : 'Shared';
+    const who = e.visibility === 'personal' ? 'Personal · ' + c.nameOf(e.owner || e.createdBy) : 'Shared';
     return `<div class="row ${cancelled || done ? 'done' : ''}"><span class="ic">${ic}</span><div class="grow" data-a="ev" data-v="${e.id}"><b><span style="color:${c.esc(e.color || COLORS.Blue)}">●</span> ${c.esc(e.title)}</b><span class="mu">${c.meta([e.time || 'All day', e.place && c.esc(e.place), who, 'by ' + c.nameOf(e.createdBy), e.repeat !== 'No repeat' && e.repeat, cancelled && 'Cancelled', done && 'Completed'])}</span></div><span style="display:flex;flex-direction:column;gap:4px"><a class="tag" href="${c.esc(gcal(e))}" target="_blank" rel="noopener">+ Google</a><button class="tag p" style="border:0" data-a="ics" data-v="${e.id}">.ics file</button></span></div>`;
   }
   const dayCard = k => `<div class="card"><h2>${k === c.ymd(new Date()) ? 'Today' : dmy(k)}</h2>${evOn(k).map(evRow).join('') || '<p class="mu">A quiet day 🌿</p>'}</div>`;
@@ -100,10 +105,10 @@ export function initCalendar(c) {
   // ----- Add / edit form -----
   function evSheet(e) {
     const cat = e ? e.category : 'Appointment';
-    c.sheet(e ? 'Edit event' : 'New event', `<label class="mu">Title</label><input id="v-t" value="${c.esc(e && e.title)}"><label class="mu">Date</label><input id="v-d" type="date" value="${c.esc(e ? e.date : sel)}"><label class="mu">Time (leave empty for an all-day event)</label><input id="v-m" type="time" value="${c.esc(e && e.time)}"><label class="mu">Place</label><input id="v-p" value="${c.esc(e && e.place)}"><label class="mu">Category</label><select id="v-c">${opt(Object.keys(CATS), cat)}</select><label class="mu">Repeat</label><select id="v-r">${opt(REPEATS, e ? e.repeat : 'No repeat')}</select><label class="mu">Shared or personal</label><select id="v-s"><option value="shared">Shared</option><option value="personal" ${e && e.visibility === 'personal' ? 'selected' : ''}>Personal (${c.esc(c.nameOf(e ? e.createdBy : uid()))})</option></select><label class="mu">Colour</label><select id="v-k">${opt(Object.keys(COLORS), e ? colorName(e.color) : CATS[cat][1])}</select><label class="mu">Status</label><select id="v-u">${opt(STATUS, e && e.status)}</select><label class="mu">Note</label><textarea id="v-n" rows="2">${c.esc(e && e.note)}</textarea>`, () => {
+    c.sheet(e ? 'Edit event' : 'New event', `<label class="mu">Title</label><input id="v-t" value="${c.esc(e && e.title)}"><label class="mu">Date</label><input id="v-d" type="date" value="${c.esc(e ? e.date : sel)}"><label class="mu">Time (leave empty for an all-day event)</label><input id="v-m" type="time" value="${c.esc(e && e.time)}"><label class="mu">Place</label><input id="v-p" value="${c.esc(e && e.place)}"><label class="mu">Category</label><select id="v-c">${opt(Object.keys(CATS), cat)}</select><label class="mu">Repeat</label><select id="v-r">${opt(REPEATS, e ? e.repeat : 'No repeat')}</select><label class="mu">Shared or personal</label><select id="v-s">${ownerOpts(e)}</select><label class="mu">Colour</label><select id="v-k">${opt(Object.keys(COLORS), e ? colorName(e.color) : CATS[cat][1])}</select><label class="mu">Status</label><select id="v-u">${opt(STATUS, e && e.status)}</select><label class="mu">Note</label><textarea id="v-n" rows="2">${c.esc(e && e.note)}</textarea>`, () => {
       const title = $('#v-t').value.trim(), date = $('#v-d').value;
       if (!title || !date) { c.toast('Please add a title and date'); return false; }
-      const data = {title, date, time: $('#v-m').value, place: $('#v-p').value.trim(), category: $('#v-c').value, repeat: $('#v-r').value, visibility: $('#v-s').value, color: COLORS[$('#v-k').value], status: $('#v-u').value, note: $('#v-n').value.trim(), updatedBy: uid(), updatedAt: serverTimestamp()};
+      const data = {title, date, time: $('#v-m').value, place: $('#v-p').value.trim(), category: $('#v-c').value, repeat: $('#v-r').value, visibility: $('#v-s').value === 'shared' ? 'shared' : 'personal', owner: $('#v-s').value.startsWith('p:') ? $('#v-s').value.slice(2) : '', color: COLORS[$('#v-k').value], status: $('#v-u').value, note: $('#v-n').value.trim(), updatedBy: uid(), updatedAt: serverTimestamp()};
       if (e) updateDoc(dref(e.id), data).catch(err);
       else addDoc(col(), {...data, createdBy: uid(), createdAt: serverTimestamp()}).catch(err);
     }, e && (() => deleteDoc(dref(e.id)).catch(err)));

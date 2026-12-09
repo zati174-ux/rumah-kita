@@ -100,7 +100,7 @@ const IC = {
 const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="pill ${x === cur ? 'on' : ''}" data-a="${act}" data-v="${x}">${x}</button>`).join('')}</div>`;
 const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
-const C = initCalendar({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
+const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const R = initRestock({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 
 function taskRow(x) {
