@@ -24,6 +24,8 @@ export function initPets(c) {
   const pet = () => pets.find(p => p.id === pid) || pets[0];
   const mine = type => recs.filter(r => r.petId === (pet() || {}).id && r.type === type);
   const age = d => { if (!d) return ''; const t = new Date(), b = new Date(d + 'T00:00'); const m = (t.getFullYear() - b.getFullYear()) * 12 + t.getMonth() - b.getMonth() - (t.getDate() < b.getDate() ? 1 : 0); return m >= 12 ? Math.floor(m / 12) + 'y ' + m % 12 + 'm' : Math.max(0, m) + 'm'; };
+  // Only the newest record of each kind counts, so an old vaccination does not stay "overdue" after the new one is done
+  const latestDue = H => { const m = {}; H.forEach(r => { const k = r.petId + '|' + r.kind; if (!m[k] || r.date > m[k].date) m[k] = r; }); return Object.values(m).filter(r => r.nextDue); };
   const tag = (t, red) => `<span class="tag ${red ? '' : 'p'}" ${red ? `style="${RED}"` : ''}>${t}</span>`;
 
   // Small form helpers so every pop-up is short
@@ -80,14 +82,14 @@ export function initPets(c) {
     const gr = mine('growth').sort((a, b) => a.date < b.date ? 1 : -1), t = today();
     if (tab === 'Pet') {
       const logs = mine('log').sort((a, b) => (a.at || '') < (b.at || '') ? 1 : -1).slice(0, 5);
-      return `<div class="card" style="text-align:center"><div style="font-size:60px">${SPECIES[p.species] || '🐾'}</div><h2>${c.esc(p.name)}</h2><span class="mu">${c.meta([p.species, p.gender, age(p.birth), gr[0] && gr[0].weight && gr[0].weight + ' kg'])}</span><br><button class="btn g" data-a="editpet">Edit profile</button></div><div class="card"><div class="row"><span class="ic">💉</span><div class="grow"><b>Vaccinations</b></div>${vaccine()}</div>${[['🐾', 'Breed & colour', c.meta([p.breed && c.esc(p.breed), p.colour && c.esc(p.colour)])], ['✂️', 'Neutered', p.neutered], ['🔖', 'Microchip', p.chip && c.esc(p.chip)], ['😺', 'Personality', p.personality && c.esc(p.personality)], ['🍗', 'Dietary restrictions', p.diet && c.esc(p.diet)], ['📝', 'Notes', p.notes && c.esc(p.notes)]].filter(r => r[2]).map(r => `<div class="row"><span class="ic">${r[0]}</span><div class="grow"><b>${r[1]}</b><span class="mu">${r[2]}</span></div></div>`).join('')}</div><div class="card"><h2>Daily log</h2><div class="pills" style="padding:0 0 8px"><button class="pill" data-a="plog">+ Quick log</button><button class="pill" data-a="pexp">+ Pet expense</button></div>${logs.map(l => `<div class="row"><div class="grow"><b>${c.esc(l.kind)}</b><span class="mu">${c.meta([dmy(l.date), c.nameOf(l.createdBy), l.note && c.esc(l.note)])}</span></div></div>`).join('') || '<p class="mu">Feeding, water, litter box and walks you log appear here.</p>'}</div>`;
+      return `<div class="card" style="text-align:center">${p.photo ? `<img class="av" style="width:96px;height:96px" src="${p.photo}" alt="">` : `<div style="font-size:60px">${SPECIES[p.species] || '🐾'}</div>`}<h2>${c.esc(p.name)}</h2><span class="mu">${c.meta([p.species, p.gender, age(p.birth), gr[0] && gr[0].weight && gr[0].weight + ' kg'])}</span><br><button class="btn g" data-a="pphoto">📷 Pet photo</button><button class="btn g" data-a="editpet">Edit profile</button></div><div class="card"><div class="row"><span class="ic">💉</span><div class="grow"><b>Vaccinations</b></div>${vaccine()}</div>${[['🐾', 'Breed & colour', c.meta([p.breed && c.esc(p.breed), p.colour && c.esc(p.colour)])], ['✂️', 'Neutered', p.neutered], ['🔖', 'Microchip', p.chip && c.esc(p.chip)], ['😺', 'Personality', p.personality && c.esc(p.personality)], ['🍗', 'Dietary restrictions', p.diet && c.esc(p.diet)], ['📝', 'Notes', p.notes && c.esc(p.notes)]].filter(r => r[2]).map(r => `<div class="row"><span class="ic">${r[0]}</span><div class="grow"><b>${r[1]}</b><span class="mu">${r[2]}</span></div></div>`).join('')}</div><div class="card"><h2>Daily log</h2><div class="pills" style="padding:0 0 8px"><button class="pill" data-a="plog">+ Quick log</button><button class="pill" data-a="pexp">+ Pet expense</button></div>${logs.map(l => `<div class="row"><div class="grow"><b>${c.esc(l.kind)}</b><span class="mu">${c.meta([dmy(l.date), c.nameOf(l.createdBy), l.note && c.esc(l.note)])}</span></div></div>`).join('') || '<p class="mu">Feeding, water, litter box and walks you log appear here.</p>'}</div>`;
     }
     if (tab === 'Growth') {
       const pts = gr.filter(g => g.weight).slice(0, 8).reverse(), mx = Math.max(...pts.map(g => g.weight), 1);
       return `<div class="card"><h2>Weight (kg)</h2>${pts.length ? `<div class="bars">${pts.map(g => `<i style="height:${Math.max(8, g.weight / mx * 100)}%" title="${g.weight}"></i>`).join('')}</div><span class="mu">${pts.map(g => g.weight).join(' · ')}</span>` : '<p class="mu">Add a measurement to see the chart.</p>'}</div><div class="card">${gr.map(g => rec('📏', (g.weight ? g.weight + ' kg' : '') + (g.length ? ' · ' + g.length + ' cm' : ''), c.meta([dmy(g.date), g.note && c.esc(g.note)]), g)).join('') || '<p class="mu">No measurements yet.</p>'}</div>`;
     }
     if (tab === 'Health') {
-      const H = mine('health'), due = H.filter(h => h.nextDue).sort((a, b) => a.nextDue < b.nextDue ? -1 : 1);
+      const H = mine('health'), due = latestDue(H).sort((a, b) => a.nextDue < b.nextDue ? -1 : 1);
       return `${due.length ? `<div class="card"><h2>Next due</h2>${due.slice(0, 5).map(h => rec('⏰', h.title, c.meta([h.kind, dmy(h.nextDue)]), h, h.nextDue < t ? tag('Overdue', true) : '')).join('')}</div>` : ''}<div class="card"><h2>History</h2>${H.sort((a, b) => a.date < b.date ? 1 : -1).map(h => rec('🩺', h.title, c.meta([h.kind, dmy(h.date), h.note && c.esc(h.note)]), h)).join('') || '<p class="mu">Vaccinations, deworming, flea &amp; tick, vet visits, allergies, medicines, dental and grooming go here.</p>'}</div>`;
     }
     if (tab === 'Documents') {
@@ -114,17 +116,12 @@ export function initPets(c) {
       const a = {Pet: ['plog', '+ Quick log'], Growth: ['padd', '+ Measurement', 'growth'], Health: ['padd', '+ Health record', 'health'], Appointments: ['padd', '+ Appointment', 'appt'], Food: ['padd', '+ Food item', 'food']}[tab];
       return a ? `<button class="btn fab" data-a="${a[0]}" data-v="${a[2] || ''}">${a[1]}</button>` : '';
     },
-    homeCard() {
-      const t = today(), lim = new Date(); lim.setDate(lim.getDate() + 14);
-      const L = [];
-      recs.forEach(r => {
-        const p = pets.find(x => x.id === r.petId); if (!p) return;
-        const d = r.type === 'health' ? r.nextDue : r.type === 'appt' && r.status !== 'Done' ? r.date : '';
-        if (d && d <= c.ymd(lim)) L.push({d, text: `${p.name}: ${r.title}`});
-      });
-      L.sort((a, b) => a.d < b.d ? -1 : 1);
-      if (!L.length) return '';
-      return `<div class="card"><h2>Pet reminders</h2>${L.slice(0, 3).map(x => `<div class="row"><span class="ic">🐾</span><div class="grow"><b>${c.esc(x.text)}</b><span class="mu">${x.d < t ? '<span style="color:#d9534f;font-weight:700">Overdue</span> · ' : ''}${dmy(x.d)}</span></div></div>`).join('')}${L.length > 3 ? `<p class="mu" style="margin:8px 0 0">+${L.length - 3} more</p>` : ''}</div>`;
+    // Pet items for the Home "Coming up" card
+    upcoming() {
+      const t = today(), out = [];
+      latestDue(recs.filter(r => r.type === 'health')).forEach(r => { const p = pets.find(x => x.id === r.petId); if (p) out.push({d: r.nextDue, t: '', ic: '🐾', text: p.name + ': ' + r.title, sub: r.kind, over: r.nextDue < t}); });
+      recs.filter(r => r.type === 'appt' && r.status !== 'Done' && r.date).forEach(r => { const p = pets.find(x => x.id === r.petId); if (p) out.push({d: r.date, t: r.time || '', ic: '🐾', text: p.name + ': ' + r.title, sub: r.kind, over: r.date < t}); });
+      return out;
     },
     subscribe(u) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
@@ -136,6 +133,7 @@ export function initPets(c) {
       pet: v => { if (v === '+ Add pet') petForm(); else { const p = pets.find(x => x.name === v); if (p) pid = p.id; c.redraw(); } },
       ptab: v => { tab = v; c.redraw(); },
       editpet: () => petForm(pet()),
+      pphoto: () => c.pickPhoto(ph => updateDoc(dref('pets', pet().id), {photo: ph, ...stamp()}).then(() => c.toast('Photo saved ✓')).catch(err)),
       plog: logForm, pexp: expForm, feed: feedForm, vet: vetForm,
       padd: v => recForm(v),
       prec: id => { const r = recs.find(x => x.id === id); if (r) recForm(r.type, r); },

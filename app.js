@@ -19,7 +19,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "0.6";
+const VERSION = "0.8";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -41,6 +41,8 @@ let open = {ov: 1, td: 1, up: 1, dn: 0};
 const nameOf = u => (people[u] && people[u].name) || 'Partner';
 const av = (u, c = '') => {
   if (!u) return '';
+  const ph = people[u] && people[u].photo;
+  if (ph) return `<img class="av ${c}" src="${ph}" alt="">`;
   const i = Object.keys(people).sort().indexOf(u);
   return `<span class="av a${i > 0 ? 1 : 0} ${c}">${esc(nameOf(u)[0] || '?')}</span>`;
 };
@@ -54,6 +56,28 @@ const dueTxt = d => {
 function toast(m) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = m;
   document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
+}
+
+// Pick or take a photo, crop it to a square and shrink it so it is small enough to store
+function pickPhoto(done) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.onchange = () => {
+    const f = inp.files[0]; inp.remove();
+    if (!f) return;
+    const img = new Image(), url = URL.createObjectURL(f);
+    img.onload = () => {
+      const S = 256, side = Math.min(img.width, img.height), cv = document.createElement('canvas');
+      cv.width = cv.height = S;
+      cv.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, S, S);
+      URL.revokeObjectURL(url);
+      done(cv.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => toast('Could not read that photo');
+    img.src = url;
+  };
+  inp.click();
 }
 
 // ---------- screens before sign-in ----------
@@ -103,7 +127,7 @@ const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="
 const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
-const PT = initPets({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
+const PT = initPets({db, pickPhoto, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const R = initRestock({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 
 function taskRow(x) {
@@ -113,7 +137,7 @@ const grp = (k, t, a) => `<div class="card"><div class="gh" data-a="grp" data-v=
 
 function hero() {
   const ids = Object.keys(people).sort().slice(0, 2);
-  const faces = ids.map(u => av(u, 'big')).join('<span style="font-size:24px">💙</span>');
+  const faces = ids.map(u => av(u, 'xl')).join('<span style="font-size:24px">💙</span>');
   if (!hh.relStart) return `<div class="hero"><div class="hr">${faces}</div><button class="btn" style="margin-top:14px" data-a="rel">Set our start date</button></div>`;
   const T = new Date(); T.setHours(0, 0, 0, 0);
   const r = new Date(hh.relStart + 'T00:00');
@@ -125,10 +149,22 @@ function hero() {
   return `<div class="hero"><div class="hr">${faces}</div><div class="n">${days.toLocaleString()}</div><div style="font-weight:700">days together</div><div style="font-size:13px;font-weight:700;margin:10px 0 4px">${y} years · ${m} months · ${d} days</div><small>since ${since}</small></div>`;
 }
 
+// One "Coming up" list: future tasks, calendar events and pet reminders, soonest first
+function comingUp() {
+  const t = ymd(new Date());
+  const L = [
+    ...tasks.filter(x => !x.done && x.due && x.due > t).map(x => ({d: x.due, t: '', ic: '✅', text: x.title, sub: x.assignee ? nameOf(x.assignee) : 'Anyone'})),
+    ...C.upcoming(), ...PT.upcoming()
+  ].sort((a, b) => a.d !== b.d ? (a.d < b.d ? -1 : 1) : (a.t || '') < (b.t || '') ? -1 : 1);
+  if (!L.length) return '';
+  const rows = L.slice(0, 5).map(x => `<div class="row"><span class="ic">${x.ic}</span><div class="grow"><b>${esc(x.text)}</b><span class="mu">${meta([x.over ? '<span style="color:#d9534f;font-weight:700">Overdue</span>' : dueTxt(x.d), x.t, x.sub && esc(x.sub)])}</span></div></div>`).join('');
+  return `<div class="card"><h2>Coming up</h2>${rows}${L.length > 5 ? `<p class="mu" style="margin:8px 0 0">+${L.length - 5} more</p>` : ''}</div>`;
+}
+
 function home() {
   const t = ymd(new Date());
   const td = tasks.filter(x => !x.done && x.due && x.due <= t).sort(byDue);
-  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}${M.homeCards()}${C.homeCard()}${PT.homeCard()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>`;
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}${M.homeCards()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}`;
 }
 
 function tasksView() {
@@ -141,7 +177,7 @@ function tasksView() {
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
 
 function moreView() {
-  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Our Profiles · Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Our Profiles · Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
 }
 
 function draw() {
@@ -200,6 +236,7 @@ document.addEventListener('click', e => {
   const act = {
     tab: () => { tab = v; sub = ''; draw(); },
     sub: () => { sub = v; draw(); },
+    myphoto: () => pickPhoto(p => setDoc(doc(db, 'people', user.uid), {photo: p}, {merge: true}).then(() => toast('Photo saved ✓')).catch(console.error)),
     theme: () => { theme = v.toLowerCase(); try { localStorage.setItem('rk-theme', theme); } catch (e) {} applyTheme(); draw(); },
     flt: () => { filt = v; draw(); },
     grp: () => { open[v] = !open[v]; draw(); },

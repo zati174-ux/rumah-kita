@@ -123,15 +123,15 @@ export function initCalendar(c) {
   return {
     view: () => `<h1>Calendar</h1>${c.pills(['Month', 'Week'], view, 'cv')}${view === 'Month' ? monthView() : weekView()}${countdowns()}`,
     fab: () => '<button class="btn fab" data-a="newev">+ New event</button>',
-    homeCard() {
+    // Events for the Home "Coming up" card (next 6 months)
+    upcoming() {
       const out = [], t = today0();
-      for (let i = 0; i < 14; i++) {
+      for (let i = 0; i < 180; i++) {
         const d = new Date(t); d.setDate(t.getDate() + i);
         const k = c.ymd(d);
-        evOn(k).filter(e => e.status === 'Upcoming' || !e.status).forEach(e => out.push({e, k, i}));
+        evOn(k).filter(e => (e.status || 'Upcoming') === 'Upcoming').forEach(e => out.push({d: k, t: e.time || '', ic: (CATS[e.category] || CATS.Other)[0], text: e.title, sub: e.place || ''}));
       }
-      if (!out.length) return '';
-      return `<div class="card"><h2>Coming up</h2>${out.slice(0, 3).map(x => `<div class="row"><span class="ic">${(CATS[x.e.category] || CATS.Other)[0]}</span><div class="grow"><b>${c.esc(x.e.title)}</b><span class="mu">${c.meta([x.i === 0 ? 'Today' : x.i === 1 ? 'Tomorrow' : dmy(x.k), x.e.time, x.e.place && c.esc(x.e.place)])}</span></div></div>`).join('')}${out.length > 3 ? `<p class="mu" style="margin:8px 0 0">+${out.length - 3} more</p>` : ''}</div>`;
+      return out;
     },
     subscribe(u) { u.push(onSnapshot(col(), s => { events = s.docs.map(d => ({id: d.id, ...d.data()})); c.redraw(); }, err)); },
     reset() { events = []; },

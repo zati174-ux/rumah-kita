@@ -70,3 +70,6 @@ a.tag{text-decoration:none;text-align:center}
 
 .bars{display:flex;align-items:flex-end;gap:8px;height:90px;margin:10px 0 4px}
 .bars i{flex:1;background:linear-gradient(var(--ac),var(--te));border-radius:8px 8px 3px 3px}
+
+img.av{object-fit:cover;background:none;padding:0;display:block}
+.av.xl{width:84px;height:84px;font-size:32px}
