@@ -67,3 +67,6 @@ input,select,textarea{width:100%;font:400 16px 'DM Sans';color:var(--tx);backgro
 .cal .dots{position:absolute;bottom:5px;left:0;right:0;display:flex;justify-content:center;gap:2px}
 .cal .dots i{width:5px;height:5px;border-radius:50%;display:block}
 a.tag{text-decoration:none;text-align:center}
+
+.bars{display:flex;align-items:flex-end;gap:8px;height:90px;margin:10px 0 4px}
+.bars i{flex:1;background:linear-gradient(var(--ac),var(--te));border-radius:8px 8px 3px 3px}
