@@ -1,0 +1,193 @@
+// Rumah Kita - version 0.1 (sign-in, Home, Tasks, basic settings)
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import {getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import {initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBSqKhm9WlgwhyJMPGEJ3zGp66UE7ZjgwE",
+  authDomain: "rumah-kita-ffdcb.firebaseapp.com",
+  projectId: "rumah-kita-ffdcb",
+  storageBucket: "rumah-kita-ffdcb.firebasestorage.app",
+  messagingSenderId: "916628499721",
+  appId: "1:916628499721:web:830a518866c761860937d8"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
+const VERSION = "0.1";
+
+// ---------- small helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const meta = a => a.filter(Boolean).map((x, i, r) => i < r.length - 1 ? x + '\u00a0· ' : x).join('');
+const hh_ = () => doc(db, 'household', 'main');
+const taskRef = id => doc(db, 'household', 'main', 'tasks', id);
+
+let user = null, people = {}, hh = {}, tasks = [], tab = 'home', filt = 'All', unsubs = [];
+let open = {ov: 1, td: 1, up: 1, dn: 0};
+const nameOf = u => (people[u] && people[u].name) || 'Partner';
+const av = (u, c = '') => {
+  if (!u) return '';
+  const i = Object.keys(people).sort().indexOf(u);
+  return `<span class="av a${i > 0 ? 1 : 0} ${c}">${esc(nameOf(u)[0] || '?')}</span>`;
+};
+const dueTxt = d => {
+  if (!d) return '';
+  const t = new Date(), tm = new Date(); tm.setDate(t.getDate() + 1);
+  if (d === ymd(t)) return 'Today';
+  if (d === ymd(tm)) return 'Tomorrow';
+  return new Date(d + 'T00:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+};
+function toast(m) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = m;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 1800);
+}
+
+// ---------- screens before sign-in ----------
+function login(msg) {
+  $('#app').innerHTML = `<div class="center"><div class="logo">🏡</div><h1>Rumah Kita</h1><p class="mu">Our private home for two.</p><button class="btn" id="gi">Sign in with Google</button><p class="mu">${esc(msg || '')}</p></div>`;
+  $('#gi').onclick = async () => {
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+    catch (e) { login('Sign-in did not finish. Please try again.'); }
+  };
+}
+function denied(email) {
+  $('#app').innerHTML = `<div class="center"><div class="logo">🔒</div><h1>Private app</h1><p class="mu">${esc(email)} is not one of the two accounts allowed in Rumah Kita.</p><button class="btn" id="so">Sign out</button></div>`;
+  $('#so').onclick = () => signOut(auth);
+}
+
+// ---------- sign-in handling ----------
+onAuthStateChanged(auth, async u => {
+  unsubs.forEach(f => f()); unsubs = []; user = u;
+  people = {}; hh = {}; tasks = [];
+  if (!u) return login();
+  try { await getDoc(hh_()); }
+  catch (e) { if (e.code === 'permission-denied') return denied(u.email); }
+  try {
+    const s = await getDoc(doc(db, 'people', u.uid));
+    if (!s.exists()) await setDoc(doc(db, 'people', u.uid), {name: (u.displayName || 'Me').split(' ')[0], created: serverTimestamp()});
+  } catch (e) { console.error(e); }
+  const err = e => console.error(e);
+  unsubs.push(onSnapshot(collection(db, 'people'), s => { people = {}; s.forEach(d => people[d.id] = d.data()); draw(); }, err));
+  unsubs.push(onSnapshot(hh_(), s => { hh = s.data() || {}; draw(); }, err));
+  unsubs.push(onSnapshot(collection(db, 'household', 'main', 'tasks'), s => { tasks = s.docs.map(d => ({id: d.id, ...d.data()})); draw(); }, err));
+  draw();
+});
+
+// ---------- drawing ----------
+const IC = {
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>',
+  tasks: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+  restock: '<path d="M5 7h14l-1.5 11h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  more: '<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>'
+};
+const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="pill ${x === cur ? 'on' : ''}" data-a="${act}" data-v="${x}">${x}</button>`).join('')}</div>`;
+const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
+
+function taskRow(x) {
+  return `<div class="row ${x.done ? 'done' : ''}"><button class="chk ${x.done ? 'on' : ''}" data-a="tog" data-v="${x.id}">${x.done ? '✓' : ''}</button><div class="grow" data-a="edit" data-v="${x.id}"><b>${x.priority ? '❗ ' : ''}${esc(x.title)}</b><span class="mu">${meta([x.assignee ? nameOf(x.assignee) : 'Anyone', dueTxt(x.due), x.createdBy && 'by ' + nameOf(x.createdBy)])}</span></div>${av(x.assignee)}</div>`;
+}
+const grp = (k, t, a) => `<div class="card"><div class="gh" data-a="grp" data-v="${k}"><span>${t}</span><span class="mu">${a.length} ${open[k] ? '⌃' : '⌄'}</span></div>${open[k] ? a.map(taskRow).join('') || '<p class="mu">Nothing here 🎉</p>' : ''}</div>`;
+
+function hero() {
+  const ids = Object.keys(people).sort().slice(0, 2);
+  const faces = ids.map(u => av(u, 'big')).join('<span style="font-size:24px">💙</span>');
+  if (!hh.relStart) return `<div class="hero"><div class="hr">${faces}</div><button class="btn" style="margin-top:14px" data-a="rel">Set our start date</button></div>`;
+  const T = new Date(); T.setHours(0, 0, 0, 0);
+  const r = new Date(hh.relStart + 'T00:00');
+  const days = Math.round((T - r) / 864e5);
+  let y = T.getFullYear() - r.getFullYear(), m = T.getMonth() - r.getMonth(), d = T.getDate() - r.getDate();
+  if (d < 0) { m--; d += new Date(T.getFullYear(), T.getMonth(), 0).getDate(); }
+  if (m < 0) { y--; m += 12; }
+  const since = r.toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+  return `<div class="hero"><div class="hr">${faces}</div><div class="n">${days.toLocaleString()}</div><div style="font-weight:700">days together</div><div style="font-size:13px;font-weight:700;margin:10px 0 4px">${y} years · ${m} months · ${d} days</div><small>since ${since}</small></div>`;
+}
+
+function home() {
+  const t = ymd(new Date());
+  const td = tasks.filter(x => !x.done && x.due && x.due <= t).sort(byDue);
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>`;
+}
+
+function tasksView() {
+  const t = ymd(new Date());
+  const f = tasks.filter(x => filt === 'All' || (filt === 'Mine' ? x.assignee === user.uid : filt === 'Partner' ? x.assignee && x.assignee !== user.uid : x.priority));
+  const ov = f.filter(x => !x.done && x.due && x.due < t).sort(byDue);
+  return `<h1>Tasks</h1>${pills(['All', 'Mine', 'Partner', 'Priority'], filt, 'flt')}${ov.length ? grp('ov', '⚠️ Overdue', ov) : ''}${grp('td', '☀️ Today', f.filter(x => !x.done && x.due === t))}${grp('up', '🗓️ Coming up', f.filter(x => !x.done && (!x.due || x.due > t)).sort(byDue))}${grp('dn', '✅ Done', f.filter(x => x.done))}`;
+}
+
+const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
+
+function moreView() {
+  return `<h1>More</h1><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Coming soon</h2><p class="mu">Bills · Money · Restock · Calendar · Pets · Our Profiles · Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+}
+
+function draw() {
+  if (!user) return;
+  const v = {home, tasks: tasksView, restock: () => soon('Restock'), calendar: () => soon('Calendar'), more: moreView}[tab]();
+  const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
+  $('#app').innerHTML = `<div class="wrap">${v}</div>${tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : ''}<nav>${nav}</nav>`;
+}
+
+// ---------- pop-up forms ----------
+function sheet(title, body, save, del) {
+  $('#ov').innerHTML = `<div class="ov"><div class="sheet"><h2>${title}</h2>${body}<div class="btns">${del ? '<button class="btn g red" id="sd">Delete</button>' : ''}<button class="btn g" id="sx">Cancel</button><button class="btn" id="ss">Save</button></div></div></div>`;
+  const close = () => { $('#ov').innerHTML = ''; };
+  $('#sx').onclick = close;
+  $('#ss').onclick = () => { if (save() !== false) close(); };
+  if (del) $('#sd').onclick = () => {
+    const b = $('#sd');
+    if (b.dataset.c) { del(); close(); } else { b.dataset.c = 1; b.textContent = 'Tap again to delete'; }
+  };
+}
+
+function taskSheet(t) {
+  const ids = Object.keys(people).sort();
+  const body = `<label class="mu">Title</label><input id="f-t" value="${esc(t && t.title)}"><label class="mu">Note</label><textarea id="f-n" rows="2">${esc(t && t.note)}</textarea><label class="mu">Who is responsible</label><select id="f-a"><option value="">Anyone</option>${ids.map(u => `<option value="${u}" ${t && t.assignee === u ? 'selected' : ''}>${esc(nameOf(u))}</option>`).join('')}</select><label class="mu">Due date</label><input id="f-d" type="date" value="${esc(t && t.due)}"><label class="mu">Priority</label><select id="f-p"><option value="0">Normal</option><option value="1" ${t && t.priority ? 'selected' : ''}>High ❗</option></select>`;
+  sheet(t ? 'Edit task' : 'New task', body, () => {
+    const title = $('#f-t').value.trim();
+    if (!title) { toast('Please add a title'); return false; }
+    const data = {title, note: $('#f-n').value.trim(), assignee: $('#f-a').value, due: $('#f-d').value, priority: $('#f-p').value === '1', updatedBy: user.uid, updatedAt: serverTimestamp()};
+    if (t) updateDoc(taskRef(t.id), data).catch(console.error);
+    else addDoc(collection(db, 'household', 'main', 'tasks'), {...data, done: false, createdBy: user.uid, createdAt: serverTimestamp()}).catch(console.error);
+  }, t && (() => deleteDoc(taskRef(t.id)).catch(console.error)));
+}
+
+function nameSheet() {
+  sheet('My name', `<label class="mu">Display name</label><input id="f-n" value="${esc(nameOf(user.uid))}">`, () => {
+    const n = $('#f-n').value.trim();
+    if (!n) return false;
+    setDoc(doc(db, 'people', user.uid), {name: n}, {merge: true}).catch(console.error);
+  });
+}
+function relSheet() {
+  sheet('Our start date', `<label class="mu">Relationship started on</label><input id="f-r" type="date" value="${esc(hh.relStart)}">`, () => {
+    const v = $('#f-r').value;
+    if (!v) return false;
+    setDoc(hh_(), {relStart: v}, {merge: true}).catch(console.error);
+  });
+}
+
+// ---------- taps ----------
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]');
+  if (!el) return;
+  const a = el.dataset.a, v = el.dataset.v;
+  const act = {
+    tab: () => { tab = v; draw(); },
+    flt: () => { filt = v; draw(); },
+    grp: () => { open[v] = !open[v]; draw(); },
+    tog: () => { const t = tasks.find(x => x.id === v); if (t) updateDoc(taskRef(v), {done: !t.done, doneBy: user.uid, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error); },
+    edit: () => taskSheet(tasks.find(x => x.id === v)),
+    new: () => taskSheet(),
+    rel: relSheet,
+    name: nameSheet,
+    out: () => signOut(auth)
+  }[a];
+  if (act) act();
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
