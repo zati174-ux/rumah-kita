@@ -1,7 +1,7 @@
 // Rumah Kita offline helper. Tries the internet first, so updates appear quickly;
 // falls back to the saved copy when you are offline.
-const CACHE = 'rumah-kita-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png'];
+const CACHE = 'rumah-kita-v2';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'money.js', 'manifest.webmanifest', 'icon-192.png'];
 const EXTRA_HOSTS = ['www.gstatic.com', 'fonts.gstatic.com', 'fonts.googleapis.com'];
 
 self.addEventListener('install', e => {

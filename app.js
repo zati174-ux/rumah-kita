@@ -3,6 +3,8 @@ import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-
 import {getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
+import {initMoney} from "./money.js";
+
 const firebaseConfig = {
   apiKey: "AIzaSyBSqKhm9WlgwhyJMPGEJ3zGp66UE7ZjgwE",
   authDomain: "rumah-kita-ffdcb.firebaseapp.com",
@@ -14,7 +16,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "0.1";
+const VERSION = "0.2";
 
 // ---------- small helpers ----------
 const $ = s => document.querySelector(s);
@@ -25,7 +27,7 @@ const meta = a => a.filter(Boolean).map((x, i, r) => i < r.length - 1 ? x + '\u0
 const hh_ = () => doc(db, 'household', 'main');
 const taskRef = id => doc(db, 'household', 'main', 'tasks', id);
 
-let user = null, people = {}, hh = {}, tasks = [], tab = 'home', filt = 'All', unsubs = [];
+let user = null, people = {}, hh = {}, tasks = [], tab = 'home', sub = '', filt = 'All', unsubs = [];
 let open = {ov: 1, td: 1, up: 1, dn: 0};
 const nameOf = u => (people[u] && people[u].name) || 'Partner';
 const av = (u, c = '') => {
@@ -61,7 +63,7 @@ function denied(email) {
 // ---------- sign-in handling ----------
 onAuthStateChanged(auth, async u => {
   unsubs.forEach(f => f()); unsubs = []; user = u;
-  people = {}; hh = {}; tasks = [];
+  people = {}; hh = {}; tasks = []; M.reset();
   if (!u) return login();
   try { await getDoc(hh_()); }
   catch (e) { if (e.code === 'permission-denied') return denied(u.email); }
@@ -73,6 +75,7 @@ onAuthStateChanged(auth, async u => {
   unsubs.push(onSnapshot(collection(db, 'people'), s => { people = {}; s.forEach(d => people[d.id] = d.data()); draw(); }, err));
   unsubs.push(onSnapshot(hh_(), s => { hh = s.data() || {}; draw(); }, err));
   unsubs.push(onSnapshot(collection(db, 'household', 'main', 'tasks'), s => { tasks = s.docs.map(d => ({id: d.id, ...d.data()})); draw(); }, err));
+  M.subscribe(unsubs);
   draw();
 });
 
@@ -86,6 +89,7 @@ const IC = {
 };
 const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="pill ${x === cur ? 'on' : ''}" data-a="${act}" data-v="${x}">${x}</button>`).join('')}</div>`;
 const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
+const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 
 function taskRow(x) {
   return `<div class="row ${x.done ? 'done' : ''}"><button class="chk ${x.done ? 'on' : ''}" data-a="tog" data-v="${x.id}">${x.done ? '✓' : ''}</button><div class="grow" data-a="edit" data-v="${x.id}"><b>${x.priority ? '❗ ' : ''}${esc(x.title)}</b><span class="mu">${meta([x.assignee ? nameOf(x.assignee) : 'Anyone', dueTxt(x.due), x.createdBy && 'by ' + nameOf(x.createdBy)])}</span></div>${av(x.assignee)}</div>`;
@@ -109,7 +113,7 @@ function hero() {
 function home() {
   const t = ymd(new Date());
   const td = tasks.filter(x => !x.done && x.due && x.due <= t).sort(byDue);
-  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>`;
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}${M.homeCards()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>`;
 }
 
 function tasksView() {
@@ -122,14 +126,16 @@ function tasksView() {
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
 
 function moreView() {
-  return `<h1>More</h1><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Coming soon</h2><p class="mu">Bills · Money · Restock · Calendar · Pets · Our Profiles · Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Coming soon</h2><p class="mu">Restock · Calendar · Pets · Our Profiles · Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
 }
 
 function draw() {
   if (!user) return;
-  const v = {home, tasks: tasksView, restock: () => soon('Restock'), calendar: () => soon('Calendar'), more: moreView}[tab]();
+  const subs = {bills: () => M.billsView(), money: () => M.moneyView()};
+  const v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => soon('Restock'), calendar: () => soon('Calendar'), more: moreView}[tab]();
+  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : '';
   const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
-  $('#app').innerHTML = `<div class="wrap">${v}</div>${tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : ''}<nav>${nav}</nav>`;
+  $('#app').innerHTML = `<div class="wrap">${v}</div>${fab}<nav>${nav}</nav>`;
 }
 
 // ---------- pop-up forms ----------
@@ -177,7 +183,8 @@ document.addEventListener('click', e => {
   if (!el) return;
   const a = el.dataset.a, v = el.dataset.v;
   const act = {
-    tab: () => { tab = v; draw(); },
+    tab: () => { tab = v; sub = ''; draw(); },
+    sub: () => { sub = v; draw(); },
     flt: () => { filt = v; draw(); },
     grp: () => { open[v] = !open[v]; draw(); },
     tog: () => { const t = tasks.find(x => x.id === v); if (t) updateDoc(taskRef(v), {done: !t.done, doneBy: user.uid, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error); },
@@ -185,8 +192,10 @@ document.addEventListener('click', e => {
     new: () => taskSheet(),
     rel: relSheet,
     name: nameSheet,
-    out: () => signOut(auth)
+    out: () => signOut(auth),
+    ...M.actions
   }[a];
+  if (act && M.actions[a]) return act(v);
   if (act) act();
 });
 
