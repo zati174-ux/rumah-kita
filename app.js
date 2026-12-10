@@ -8,6 +8,7 @@ import {initRestock} from "./restock.js";
 import {initCalendar} from "./calendar.js";
 import {initPets} from "./pets.js";
 import {initProfiles} from "./profiles.js";
+import {initRecipes} from "./recipes.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBSqKhm9WlgwhyJMPGEJ3zGp66UE7ZjgwE",
@@ -20,7 +21,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "0.9";
+const VERSION = "1.0";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -97,7 +98,7 @@ function denied(email) {
 // ---------- sign-in handling ----------
 onAuthStateChanged(auth, async u => {
   unsubs.forEach(f => f()); unsubs = []; user = u;
-  people = {}; hh = {}; tasks = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset();
+  people = {}; hh = {}; tasks = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset(); RC.reset();
   if (!u) return login();
   try { await getDoc(hh_()); }
   catch (e) { if (e.code === 'permission-denied') return denied(u.email); }
@@ -114,6 +115,7 @@ onAuthStateChanged(auth, async u => {
   C.subscribe(unsubs);
   PT.subscribe(unsubs);
   PR.subscribe(unsubs);
+  RC.subscribe(unsubs);
   draw();
 });
 
@@ -129,6 +131,7 @@ const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="
 const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
+const RC = initRecipes({db, pickPhoto, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const PR = initProfiles({db, user: () => user, people: () => people, av, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const PT = initPets({db, pickPhoto, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const R = initRestock({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
@@ -157,7 +160,7 @@ function comingUp() {
   const t = ymd(new Date());
   const L = [
     ...tasks.filter(x => !x.done && x.due && x.due > t).map(x => ({d: x.due, t: '', ic: '✅', text: x.title, sub: x.assignee ? nameOf(x.assignee) : 'Anyone'})),
-    ...C.upcoming(), ...PT.upcoming(), ...PR.upcoming()
+    ...C.upcoming(), ...PT.upcoming(), ...PR.upcoming(), ...RC.upcoming()
   ].sort((a, b) => a.d !== b.d ? (a.d < b.d ? -1 : 1) : (a.t || '') < (b.t || '') ? -1 : 1);
   if (!L.length) return '';
   const rows = L.slice(0, 5).map(x => `<div class="row"><span class="ic">${x.ic}</span><div class="grow"><b>${esc(x.text)}</b><span class="mu">${meta([x.over ? '<span style="color:#d9534f;font-weight:700">Overdue</span>' : dueTxt(x.d), x.t, x.sub && esc(x.sub)])}</span></div></div>`).join('');
@@ -180,14 +183,14 @@ function tasksView() {
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
 
 function moreView() {
-  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Wishlist · Savings · Notes · Recipes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div><div class="row" data-a="sub" data-v="recipes"><span class="ic">🍳</span><div class="grow"><b>Recipes &amp; meal planner</b><span class="mu">Plan meals and fill your shopping list</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Wishlist · Savings · Notes · Memories · Household</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
 }
 
 function draw() {
   if (!user) return;
-  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view()};
+  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view()};
   const v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => R.view(), calendar: () => C.view(), more: moreView}[tab]();
-  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
+  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
   const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
   $('#app').innerHTML = `<div class="wrap">${v}</div>${fab}<nav>${nav}</nav>`;
 }
@@ -253,9 +256,10 @@ document.addEventListener('click', e => {
     ...R.actions,
     ...C.actions,
     ...PT.actions,
-    ...PR.actions
+    ...PR.actions,
+    ...RC.actions
   }[a];
-  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a])) return act(v);
+  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a] || RC.actions[a])) return act(v);
   if (act) act();
 });
 

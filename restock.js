@@ -26,7 +26,7 @@ export function initRestock(c) {
 
   // ----- Shopping -----
   function addShop(o) {
-    if (shop.find(s => !s.done && s.name.toLowerCase() === o.name.toLowerCase())) return 'Already on your list ✓';
+    if (shop.find(s => !s.done && s.source !== 'recipe' && s.name.toLowerCase() === o.name.toLowerCase())) return 'Already on your list ✓';
     addDoc(col('shopping'), {category: 'Other', qty: 1, unit: 'pcs', note: '', link: '', source: 'manual', ...o, done: false, addedBy: uid(), createdAt: serverTimestamp()}).catch(err);
     return 'Added ✓';
   }
