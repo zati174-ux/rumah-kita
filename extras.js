@@ -81,18 +81,18 @@ export function initExtras(c) {
 
   // ----- Notes -----
   function noteForm(n) {
-    const fields = [['title', 'Title'], ['kind', 'Type', 'sel', ['Note', 'Checklist']], ['body', 'Text, or checklist items (one per line)', 'area'], ['category', 'Category', 'sel', NC], ['vis', 'Shared or personal', 'sel', visOpts()]];
-    const v = n ? {...n, body: n.kind === 'Checklist' ? (n.items || []).map(i => i.t).join('\n') : n.body, vis: visVal(n)} : {kind: 'Note', category: 'Home', vis: 'Shared'};
+    const fields = [['title', 'Title'], ['kind', 'Type', 'sel', ['Note', 'Checklist']], ['body', 'Text, or checklist items (one per line)', 'area'], ['category', 'Category', 'sel', NC], ['vis', 'Shared or personal', 'sel', visOpts()], ['pin', 'Pin to the top', 'sel', ['No', 'Yes']], ['status', 'Status', 'sel', ['Active', 'Archived']]];
+    const v = n ? {...n, body: n.kind === 'Checklist' ? (n.items || []).map(i => i.t).join('\n') : n.body, vis: visVal(n), pin: n.pinned ? 'Yes' : 'No', status: n.archived ? 'Archived' : 'Active'} : {kind: 'Note', category: 'Home', vis: 'Shared', pin: 'No', status: 'Active'};
     form(n ? 'Edit note' : 'New note', fields, v, 'title', d => {
-      const data = {title: d.title, kind: d.kind, category: d.category, ...visParse(d.vis)};
+      const data = {title: d.title, kind: d.kind, category: d.category, pinned: d.pin === 'Yes', archived: d.status === 'Archived', ...visParse(d.vis)};
       if (d.kind === 'Checklist') { const old = (n && n.items) || []; data.items = d.body.split('\n').map(t => t.trim()).filter(Boolean).map(t => ({t, d: !!(old.find(o => o.t === t) || {}).d})); data.body = ''; }
       else { data.body = d.body; data.items = []; }
-      put('notes', n, n ? data : {...data, pinned: false, archived: false});
+      put('notes', n, data);
     }, rm_('notes', n));
   }
   function noteView() {
     const L = notes.filter(n => nf === 'Archived' ? n.archived : !n.archived && (nf === 'All' || (nf === 'Pinned' ? n.pinned : nf === 'Personal' ? n.visibility === 'personal' : n.kind === 'Checklist'))).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-    return `<h1>Notes</h1>${c.pills(['All', 'Pinned', 'Personal', 'Checklist', 'Archived'], nf, 'xnf')}${L.map(n => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><div class="grow" data-a="xne" data-v="${n.id}"><b>${n.pinned ? '📌 ' : ''}${c.esc(n.title)}</b><br><span class="mu">${c.meta([n.category, visTxt(n), 'by ' + c.nameOf(n.createdBy), 'edited by ' + c.nameOf(n.updatedBy || n.createdBy)])}</span></div><span style="display:flex;flex-direction:column;gap:4px"><button class="tag p" style="border:0" data-a="xnp" data-v="${n.id}">${n.pinned ? 'Unpin' : 'Pin'}</button><button class="tag p" style="border:0" data-a="xna" data-v="${n.id}">${n.archived ? 'Restore' : 'Archive'}</button></span></div>${n.kind === 'Checklist' ? (n.items || []).map((i, k) => `<div class="row ${i.d ? 'done' : ''}"><button class="chk ${i.d ? 'on' : ''}" data-a="xnc" data-v="${n.id}|${k}">${i.d ? '✓' : ''}</button><div class="grow"><b>${c.esc(i.t)}</b></div></div>`).join('') : n.body ? `<p style="margin:8px 0 0;white-space:pre-wrap">${c.esc(n.body)}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Nothing here. Tap + Note.</p></div>'}`;
+    return `<h1>Notes</h1>${c.pills(['All', 'Pinned', 'Personal', 'Checklist', 'Archived'], nf, 'xnf')}${L.map(n => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><div class="grow" data-a="xne" data-v="${n.id}"><b>${n.pinned ? '📌 ' : ''}${c.esc(n.title)}</b><br><span class="mu">${c.meta([n.category, visTxt(n), 'by ' + c.nameOf(n.createdBy), 'edited by ' + c.nameOf(n.updatedBy || n.createdBy)])}</span></div>${n.archived ? '<span class="tag p">Archived</span>' : ''}</div>${n.kind === 'Checklist' ? (n.items || []).map((i, k) => `<div class="row ${i.d ? 'done' : ''}"><button class="chk ${i.d ? 'on' : ''}" data-a="xnc" data-v="${n.id}|${k}">${i.d ? '✓' : ''}</button><div class="grow"><b>${c.esc(i.t)}</b></div></div>`).join('') : n.body ? `<p style="margin:8px 0 0;white-space:pre-wrap">${c.esc(n.body)}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Nothing here. Tap + Note.</p></div>'}`;
   }
 
   // ----- Household -----
