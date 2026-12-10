@@ -73,3 +73,9 @@ a.tag{text-decoration:none;text-align:center}
 
 img.av{object-fit:cover;background:none;padding:0;display:block}
 .av.xl{width:84px;height:84px;font-size:32px}
+
+.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:14px;cursor:pointer}
+
+.photos2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.photos2 img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:16px;cursor:pointer}
