@@ -113,6 +113,10 @@ export function initMemories(c) {
       return `<h1>Memories</h1>${c.pills(['Timeline', 'Albums', 'Favourites'], mv, 'mmv')}${c.pills(['All', ...CATS], mc, 'mmc')}${list()}`;
     },
     fab: () => openId ? '' : '<button class="btn fab" data-a="mmnew">+ Memory</button>',
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return mems.filter(m => h(m.title) || h(m.caption) || h(m.notes) || h(m.album)).map(m => ({ic: '📸', text: m.title, sub: 'Memory · ' + dmy(m.date), go: 'sub:memories'}));
+    },
     subscribe(u) { u.push(onSnapshot(col('memories'), s => { mems = s.docs.map(d => ({id: d.id, ...d.data()})); c.redraw(); }, err)); u.push(() => watchPhotos('')); },
     reset() { mems = []; photos = []; openId = ''; if (unsubPhotos) unsubPhotos(); unsubPhotos = null; },
     actions: {

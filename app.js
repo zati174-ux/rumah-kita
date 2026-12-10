@@ -1,7 +1,7 @@
 // Rumah Kita - version 0.1 (sign-in, Home, Tasks, basic settings)
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import {getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import {initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import {initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, query, where} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 import {initMoney} from "./money.js";
 import {initRestock} from "./restock.js";
@@ -11,6 +11,8 @@ import {initProfiles} from "./profiles.js";
 import {initRecipes} from "./recipes.js";
 import {initExtras} from "./extras.js";
 import {initMemories} from "./memories.js";
+import {initBackup} from "./backup.js";
+import {initNotify} from "./notify.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBSqKhm9WlgwhyJMPGEJ3zGp66UE7ZjgwE",
@@ -23,7 +25,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "1.4";
+const VERSION = "1.5";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -40,7 +42,7 @@ const meta = a => a.filter(Boolean).map((x, i, r) => i < r.length - 1 ? x + '\u0
 const hh_ = () => doc(db, 'household', 'main');
 const taskRef = id => doc(db, 'household', 'main', 'tasks', id);
 
-let user = null, people = {}, hh = {}, tasks = [], tab = 'home', sub = '', filt = 'All', unsubs = [];
+let user = null, people = {}, hh = {}, tasks = [], nudges = [], tab = 'home', sub = '', filt = 'All', tcat = 'All categories', tdate = 'Any date', unsubs = [];
 let open = {ov: 1, td: 1, up: 1, dn: 0};
 const nameOf = u => (people[u] && people[u].name) || 'Partner';
 const av = (u, c = '') => {
@@ -100,7 +102,7 @@ function denied(email) {
 // ---------- sign-in handling ----------
 onAuthStateChanged(auth, async u => {
   unsubs.forEach(f => f()); unsubs = []; user = u;
-  people = {}; hh = {}; tasks = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset(); RC.reset(); X.reset(); MM.reset();
+  people = {}; hh = {}; tasks = []; nudges = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset(); RC.reset(); X.reset(); MM.reset();
   if (!u) return login();
   try { await getDoc(hh_()); }
   catch (e) { if (e.code === 'permission-denied') return denied(u.email); }
@@ -112,6 +114,7 @@ onAuthStateChanged(auth, async u => {
   unsubs.push(onSnapshot(collection(db, 'people'), s => { people = {}; s.forEach(d => people[d.id] = d.data()); draw(); }, err));
   unsubs.push(onSnapshot(hh_(), s => { hh = s.data() || {}; draw(); }, err));
   unsubs.push(onSnapshot(collection(db, 'household', 'main', 'tasks'), s => { tasks = s.docs.map(d => ({id: d.id, ...d.data()})); draw(); }, err));
+  unsubs.push(onSnapshot(query(collection(db, 'household', 'main', 'nudges'), where('to', '==', u.uid)), s => { nudges = s.docs.map(d => ({id: d.id, ...d.data()})).filter(n => !n.seen); draw(); }, err));
   M.subscribe(unsubs);
   R.subscribe(unsubs);
   C.subscribe(unsubs);
@@ -135,6 +138,8 @@ const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="
 const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
+const BK = initBackup({db, user: () => user, hh: () => hh, hhRef: hh_, toast, sheet, ymd});
+const NF = initNotify({db, user: () => user, people: () => people, esc, meta, pills, redraw: () => draw(), summary: () => summaryData()});
 const MM = initMemories({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const X = initExtras({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const RC = initRecipes({db, pickPhoto, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
@@ -142,8 +147,20 @@ const PR = initProfiles({db, user: () => user, people: () => people, av, esc, me
 const PT = initPets({db, pickPhoto, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const R = initRestock({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 
+const TCATS = ['Home', 'Bills', 'Pets', 'Shopping', 'Personal', 'Other'];
+const repeats = t => t.repeat && t.repeat !== 'No repeat';
+function nextDue(d, t) {
+  const x = new Date(d + 'T00:00');
+  if (t.repeat === 'Daily') x.setDate(x.getDate() + 1);
+  else if (t.repeat === 'Weekly') x.setDate(x.getDate() + 7);
+  else if (t.repeat === 'Custom') x.setDate(x.getDate() + (+t.every || 1));
+  else x.setMonth(x.getMonth() + 1);
+  return ymd(x);
+}
 function taskRow(x) {
-  return `<div class="row ${x.done ? 'done' : ''}"><button class="chk ${x.done ? 'on' : ''}" data-a="tog" data-v="${x.id}">${x.done ? '✓' : ''}</button><div class="grow" data-a="edit" data-v="${x.id}"><b>${x.priority ? '❗ ' : ''}${esc(x.title)}</b><span class="mu">${meta([x.assignee ? nameOf(x.assignee) : 'Anyone', dueTxt(x.due), x.createdBy && 'by ' + nameOf(x.createdBy)])}</span></div>${av(x.assignee)}</div>`;
+  const rep = repeats(x);
+  const wave = x.assignee && x.assignee !== user.uid && !x.done ? `<button class="qb" data-a="nudge" data-v="${x.id}" title="Send a wave">👋</button>` : '';
+  return `<div class="row ${x.done ? 'done' : ''}"><button class="chk ${rep ? 'rec' : ''} ${x.done ? 'on' : ''}" data-a="tog" data-v="${x.id}">${x.done ? '✓' : ''}</button><div class="grow" data-a="edit" data-v="${x.id}"><b>${x.priority ? '❗ ' : ''}${esc(x.title)}</b><span class="mu">${meta([x.assignee ? nameOf(x.assignee) : 'Anyone', dueTxt(x.due), rep && (x.repeat === 'Custom' ? 'every ' + (x.every || 1) + ' days' : x.repeat), x.category, x.visibility === 'personal' && 'Personal · ' + nameOf(x.owner || x.createdBy), x.createdBy && 'by ' + nameOf(x.createdBy), x.updatedBy && x.updatedBy !== x.createdBy && 'edited by ' + nameOf(x.updatedBy), x.done && x.doneBy && 'done by ' + nameOf(x.doneBy)])}</span></div>${wave}${av(x.assignee)}</div>`;
 }
 const grp = (k, t, a) => `<div class="card"><div class="gh" data-a="grp" data-v="${k}"><span>${t}</span><span class="mu">${a.length} ${open[k] ? '⌃' : '⌄'}</span></div>${open[k] ? a.map(taskRow).join('') || '<p class="mu">Nothing here 🎉</p>' : ''}</div>`;
 
@@ -173,28 +190,39 @@ function comingUp() {
   return `<div class="card"><h2>Coming up</h2>${rows}${L.length > 5 ? `<p class="mu" style="margin:8px 0 0">+${L.length - 5} more</p>` : ''}</div>`;
 }
 
+function completedCard() {
+  const wk = Date.now() / 1000 - 7 * 86400, ids = Object.keys(people).sort();
+  return `<div class="card"><h2>Completed this week</h2><div class="row" style="border:0">${ids.map(u => `${av(u)}<b>${esc(nameOf(u))} · ${tasks.filter(x => x.done && x.doneBy === u && x.doneAt && x.doneAt.seconds > wk).length}</b>`).join('<span style="flex:1"></span>')}</div></div>`;
+}
 function home() {
   const t = ymd(new Date());
-  const td = tasks.filter(x => !x.done && x.due && x.due <= t).sort(byDue);
-  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1>${hero()}${M.homeCards()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}`;
+  const td = tasks.filter(x => !x.done && !x.archived && x.due && x.due <= t).sort(byDue);
+  const waves = nudges.map(n => `<div class="card" style="display:flex;align-items:center;gap:10px"><span style="font-size:24px">👋</span><div class="grow"><b>${esc(nameOf(n.from))} waved at you</b><br><span class="mu">${esc(n.title || '')}</span></div><button class="btn g" data-a="nseen" data-v="${n.id}">OK</button></div>`).join('');
+  const quick = `<div class="pills"><button class="pill" data-a="new">+ Task</button><button class="pill" data-a="newexp">+ Expense</button><button class="pill" data-a="newshop">+ Shopping</button><button class="pill" data-a="newev">+ Event</button><button class="pill" data-a="qlog">🐾 Pet log</button><button class="pill" data-a="sub" data-v="profiles">🫶 Profiles</button></div>`;
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1><button class="sb" data-a="search">🔍 Search everything</button>${waves}${hero()}${quick}${M.homeCards()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}${completedCard()}`;
 }
 
+const filterRows = () => pills(['All', 'Mine', 'Partner', 'Priority', 'Archived'], filt, 'flt') + pills(['All categories', ...TCATS], tcat, 'tcat') + pills(['Any date', 'Today', 'This week'], tdate, 'tdate');
 function tasksView() {
-  const t = ymd(new Date());
-  const f = tasks.filter(x => filt === 'All' || (filt === 'Mine' ? x.assignee === user.uid : filt === 'Partner' ? x.assignee && x.assignee !== user.uid : x.priority));
-  const ov = f.filter(x => !x.done && x.due && x.due < t).sort(byDue);
-  return `<h1>Tasks</h1>${pills(['All', 'Mine', 'Partner', 'Priority'], filt, 'flt')}${ov.length ? grp('ov', '⚠️ Overdue', ov) : ''}${grp('td', '☀️ Today', f.filter(x => !x.done && x.due === t))}${grp('up', '🗓️ Coming up', f.filter(x => !x.done && (!x.due || x.due > t)).sort(byDue))}${grp('dn', '✅ Done', f.filter(x => x.done))}`;
+  const t = ymd(new Date()), wk = ymd(new Date(Date.now() + 7 * 864e5));
+  const f = tasks.filter(x => (filt === 'Archived' ? x.archived : !x.archived)
+    && (filt === 'All' || filt === 'Archived' || (filt === 'Mine' ? x.assignee === user.uid : filt === 'Partner' ? x.assignee && x.assignee !== user.uid : x.priority))
+    && (tcat === 'All categories' || x.category === tcat)
+    && (tdate === 'Any date' || (tdate === 'Today' ? x.due === t : x.due && x.due >= t && x.due <= wk)));
+  if (filt === 'Archived') return `<h1>Tasks</h1>${filterRows()}<div class="card">${f.map(taskRow).join('') || '<p class="mu">No archived tasks.</p>'}</div>`;
+  const ov = f.filter(x => !x.done && x.due && x.due < t).sort(byDue), dn = f.filter(x => x.done);
+  return `<h1>Tasks</h1>${filterRows()}${ov.length ? grp('ov', '⚠️ Overdue', ov) : ''}${grp('td', '☀️ Today', f.filter(x => !x.done && x.due === t))}${grp('up', '🗓️ Coming up', f.filter(x => !x.done && (!x.due || x.due > t)).sort(byDue))}${grp('dn', '✅ Done', dn)}${dn.length ? '<button class="btn g" data-a="archdone">Archive done tasks</button>' : ''}`;
 }
 
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
 
 function moreView() {
-  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div><div class="row" data-a="sub" data-v="recipes"><span class="ic">🍳</span><div class="grow"><b>Recipes &amp; meal planner</b><span class="mu">Plan meals and fill your shopping list</span></div></div><div class="row" data-a="sub" data-v="wishlist"><span class="ic">🌟</span><div class="grow"><b>Wishlist</b><span class="mu">Things we would love to do or buy</span></div></div><div class="row" data-a="sub" data-v="savings"><span class="ic">🎯</span><div class="grow"><b>Savings</b><span class="mu">Goals and contributions</span></div></div><div class="row" data-a="sub" data-v="notes"><span class="ic">📝</span><div class="grow"><b>Notes &amp; checklists</b><span class="mu">Pin, share and archive</span></div></div><div class="row" data-a="sub" data-v="household"><span class="ic">🏡</span><div class="grow"><b>Household</b><span class="mu">Cleaning, appliances, warranties and contacts</span></div></div><div class="row" data-a="sub" data-v="memories"><span class="ic">📸</span><div class="grow"><b>Memories</b><span class="mu">Photos, albums and our timeline</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Phone reminders · Weekly summary · Backup and restore</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div><div class="row" data-a="sub" data-v="recipes"><span class="ic">🍳</span><div class="grow"><b>Recipes &amp; meal planner</b><span class="mu">Plan meals and fill your shopping list</span></div></div><div class="row" data-a="sub" data-v="wishlist"><span class="ic">🌟</span><div class="grow"><b>Wishlist</b><span class="mu">Things we would love to do or buy</span></div></div><div class="row" data-a="sub" data-v="savings"><span class="ic">🎯</span><div class="grow"><b>Savings</b><span class="mu">Goals and contributions</span></div></div><div class="row" data-a="sub" data-v="notes"><span class="ic">📝</span><div class="grow"><b>Notes &amp; checklists</b><span class="mu">Pin, share and archive</span></div></div><div class="row" data-a="sub" data-v="household"><span class="ic">🏡</span><div class="grow"><b>Household</b><span class="mu">Cleaning, appliances, warranties and contacts</span></div></div><div class="row" data-a="sub" data-v="memories"><span class="ic">📸</span><div class="grow"><b>Memories</b><span class="mu">Photos, albums and our timeline</span></div></div><div class="row" data-a="sub" data-v="summary"><span class="ic">📊</span><div class="grow"><b>Weekly summary</b><span class="mu">A look at the week</span></div></div><div class="row" data-a="sub" data-v="notify"><span class="ic">🔔</span><div class="grow"><b>Notifications</b><span class="mu">Choose what you are told about</span></div></div><div class="row" data-a="sub" data-v="backup"><span class="ic">💾</span><div class="grow"><b>Backup &amp; restore</b><span class="mu">Save a copy of everything</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Push alerts on your phone (next step) · Receipt photos</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
 }
 
 function draw() {
   if (!user) return;
-  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view(), memories: () => MM.view(), ...X.views};
+  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view(), memories: () => MM.view(), backup: () => BK.view(), summary: () => NF.summaryView(), notify: () => NF.settingsView(), ...X.views};
   const v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => R.view(), calendar: () => C.view(), more: moreView}[tab]();
   const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : sub === 'memories' ? MM.fab() : sub && X.views[sub] ? X.fab(sub) : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
   const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
@@ -214,15 +242,43 @@ function sheet(title, body, save, del) {
 }
 
 function taskSheet(t) {
-  const ids = Object.keys(people).sort();
-  const body = `<label class="mu">Title</label><input id="f-t" value="${esc(t && t.title)}"><label class="mu">Note</label><textarea id="f-n" rows="2">${esc(t && t.note)}</textarea><label class="mu">Who is responsible</label><select id="f-a"><option value="">Anyone</option>${ids.map(u => `<option value="${u}" ${t && t.assignee === u ? 'selected' : ''}>${esc(nameOf(u))}</option>`).join('')}</select><label class="mu">Due date</label><input id="f-d" type="date" value="${esc(t && t.due)}"><label class="mu">Priority</label><select id="f-p"><option value="0">Normal</option><option value="1" ${t && t.priority ? 'selected' : ''}>High ❗</option></select>`;
+  const ids = Object.keys(people).sort(), vis = ['Shared', ...ids.map(u => 'Personal – ' + nameOf(u))];
+  const cur = t && t.visibility === 'personal' ? 'Personal – ' + nameOf(t.owner || t.createdBy) : 'Shared';
+  const o = (a, s) => a.map(x => `<option ${x === s ? 'selected' : ''}>${x}</option>`).join('');
+  const REP = ['No repeat', 'Daily', 'Weekly', 'Monthly', 'Custom'];
+  const body = `<label class="mu">Title</label><input id="f-t" value="${esc(t && t.title)}"><label class="mu">Note</label><textarea id="f-n" rows="2">${esc(t && t.note)}</textarea><label class="mu">Who is responsible</label><select id="f-a"><option value="">Anyone</option>${ids.map(u => `<option value="${u}" ${t && t.assignee === u ? 'selected' : ''}>${esc(nameOf(u))}</option>`).join('')}</select><label class="mu">Due date</label><input id="f-d" type="date" value="${esc(t && t.due)}"><label class="mu">Priority</label><select id="f-p"><option value="0">Normal</option><option value="1" ${t && t.priority ? 'selected' : ''}>High ❗</option></select><label class="mu">Repeat</label><select id="f-r">${o(REP, t && t.repeat)}</select><label class="mu">If Custom: repeat every … days</label><input id="f-e" type="number" inputmode="numeric" value="${t && t.every ? t.every : ''}"><label class="mu">Category</label><select id="f-c">${o(TCATS, t && t.category)}</select><label class="mu">Shared or personal</label><select id="f-v">${o(vis, cur)}</select><label class="mu">Status</label><select id="f-s">${o(['Active', 'Archived'], t && t.archived ? 'Archived' : 'Active')}</select>`;
   sheet(t ? 'Edit task' : 'New task', body, () => {
     const title = $('#f-t').value.trim();
     if (!title) { toast('Please add a title'); return false; }
-    const data = {title, note: $('#f-n').value.trim(), assignee: $('#f-a').value, due: $('#f-d').value, priority: $('#f-p').value === '1', updatedBy: user.uid, updatedAt: serverTimestamp()};
+    const v = $('#f-v').value, owner = ids.find(u => 'Personal – ' + nameOf(u) === v) || '';
+    const data = {title, note: $('#f-n').value.trim(), assignee: $('#f-a').value, due: $('#f-d').value, priority: $('#f-p').value === '1', repeat: $('#f-r').value, every: parseInt($('#f-e').value) || 1, category: $('#f-c').value, visibility: owner ? 'personal' : 'shared', owner, archived: $('#f-s').value === 'Archived', updatedBy: user.uid, updatedAt: serverTimestamp()};
     if (t) updateDoc(taskRef(t.id), data).catch(console.error);
     else addDoc(collection(db, 'household', 'main', 'tasks'), {...data, done: false, createdBy: user.uid, createdAt: serverTimestamp()}).catch(console.error);
   }, t && (() => deleteDoc(taskRef(t.id)).catch(console.error)));
+}
+
+// Search everything: the box and its results live in their own pop-up so typing is never interrupted
+function searchSheet() {
+  $('#ov').innerHTML = `<div class="ov" style="align-items:flex-start"><div class="sheet" style="border-radius:0 0 26px 26px;max-height:92dvh"><input id="s-q" placeholder="Search everything" style="margin-top:0"><div id="s-r"><p class="mu">Search tasks, bills, expenses, events, notes, recipes, pets and more.</p></div><div class="btns"><button class="btn g" data-a="closeov">Close</button></div></div></div>`;
+  const inp = $('#s-q');
+  inp.oninput = () => {
+    const q = inp.value.trim().toLowerCase();
+    if (q.length < 2) { $('#s-r').innerHTML = '<p class="mu">Type at least 2 letters.</p>'; return; }
+    const res = [...tasks.filter(t => (t.title + ' ' + (t.note || '')).toLowerCase().includes(q)).map(t => ({ic: '✅', text: t.title, sub: 'Task', go: 'tab:tasks'})), ...M.search(q), ...R.search(q), ...C.search(q), ...PT.search(q), ...RC.search(q), ...X.search(q), ...MM.search(q)].slice(0, 30);
+    $('#s-r').innerHTML = res.map(x => `<div class="row" data-a="gosearch" data-v="${x.go}"><span class="ic">${x.ic}</span><div class="grow"><b>${esc(x.text)}</b><span class="mu">${esc(x.sub)}</span></div></div>`).join('') || '<p class="mu">Nothing found.</p>';
+  };
+  inp.focus();
+}
+
+function summaryData() {
+  const wk = Date.now() / 1000 - 7 * 86400, l7 = ymd(new Date(Date.now() + 7 * 864e5)), l30 = ymd(new Date(Date.now() + 30 * 864e5));
+  return {
+    done: Object.keys(people).sort().map(u => ({name: nameOf(u), n: tasks.filter(x => x.done && x.doneBy === u && x.doneAt && x.doneAt.seconds > wk).length})),
+    events: C.upcoming().filter(x => x.d <= l7),
+    pets: PT.upcoming().filter(x => x.d <= l7),
+    important: C.upcoming().filter(x => (x.cat === 'Birthday' || x.cat === 'Anniversary') && x.d <= l30),
+    money: M.stats(), stock: R.stats()
+  };
 }
 
 function nameSheet() {
@@ -248,11 +304,29 @@ document.addEventListener('click', e => {
   const act = {
     tab: () => { tab = v; sub = ''; draw(); },
     sub: () => { sub = v; draw(); },
+    tcat: () => { tcat = v; draw(); },
+    tdate: () => { tdate = v; draw(); },
+    archdone: () => tasks.filter(x => x.done && !x.archived).forEach(x => updateDoc(taskRef(x.id), {archived: true}).catch(console.error)),
+    nudge: () => {
+      const t = tasks.find(x => x.id === v); if (!t || !t.assignee) return;
+      addDoc(collection(db, 'household', 'main', 'nudges'), {to: t.assignee, from: user.uid, taskId: t.id, title: t.title, seen: false, at: serverTimestamp()}).catch(console.error);
+      toast('👋 Wave sent to ' + nameOf(t.assignee));
+    },
+    nseen: () => updateDoc(doc(db, 'household', 'main', 'nudges', v), {seen: true}).catch(console.error),
+    qlog: () => PT.hasPets() ? PT.actions.plog() : toast('Add a pet first (More → Pets)'),
+    search: searchSheet,
+    closeov: () => { $('#ov').innerHTML = ''; },
+    gosearch: () => { const [k, id] = v.split(':'); $('#ov').innerHTML = ''; if (k === 'tab') { tab = id; sub = ''; } else sub = id; draw(); },
     myphoto: () => pickPhoto(p => setDoc(doc(db, 'people', user.uid), {photo: p}, {merge: true}).then(() => toast('Photo saved ✓')).catch(console.error)),
     theme: () => { theme = v.toLowerCase(); try { localStorage.setItem('rk-theme', theme); } catch (e) {} applyTheme(); draw(); },
     flt: () => { filt = v; draw(); },
     grp: () => { open[v] = !open[v]; draw(); },
-    tog: () => { const t = tasks.find(x => x.id === v); if (t) updateDoc(taskRef(v), {done: !t.done, doneBy: user.uid, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error); },
+    tog: () => {
+      const t = tasks.find(x => x.id === v); if (!t) return;
+      const finishing = !t.done, again = finishing && repeats(t) && !t.spawned && t.due;
+      updateDoc(taskRef(v), {done: finishing, doneBy: user.uid, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp(), ...(again ? {spawned: true} : {})}).catch(console.error);
+      if (again) addDoc(collection(db, 'household', 'main', 'tasks'), {title: t.title, note: t.note || '', assignee: t.assignee || '', due: nextDue(t.due, t), priority: !!t.priority, category: t.category || 'Home', visibility: t.visibility || 'shared', owner: t.owner || '', repeat: t.repeat, every: t.every || 1, archived: false, done: false, createdBy: t.createdBy || user.uid, createdAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error);
+    },
     edit: () => taskSheet(tasks.find(x => x.id === v)),
     new: () => taskSheet(),
     rel: relSheet,
@@ -265,9 +339,11 @@ document.addEventListener('click', e => {
     ...PR.actions,
     ...RC.actions,
     ...X.actions,
-    ...MM.actions
+    ...MM.actions,
+    ...BK.actions,
+    ...NF.actions
   }[a];
-  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a] || RC.actions[a] || X.actions[a] || MM.actions[a])) return act(v);
+  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a] || RC.actions[a] || X.actions[a] || MM.actions[a] || BK.actions[a] || NF.actions[a])) return act(v);
   if (act) act();
 });
 

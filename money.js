@@ -119,6 +119,14 @@ export function initMoney(c) {
       const L = bills.filter(b => b.due && dueIn(b, k)), pd = L.filter(b => isPaid(b, k)), b = c.hh().budget || 0;
       return `<div class="grid2"><div class="card" data-a="sub" data-v="money"><span class="mu">Spent this month</span><div class="big">${rm(tot)}</div><span class="mu">${b ? 'of ' + rm(b) : 'tap to set a budget'}</span></div><div class="card" data-a="sub" data-v="bills"><span class="mu">Bills paid</span><div class="big">${pd.length} / ${L.length}</div><div class="bar"><i style="width:${L.length ? pd.length / L.length * 100 : 0}%"></i></div></div></div>`;
     },
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return [...bills.filter(b => h(b.name)).map(b => ({ic: '🧾', text: b.name, sub: 'Bill · ' + rm(b.amount), go: 'sub:bills'})), ...exps.filter(e => h(e.description) || h(e.category)).map(e => ({ic: '💸', text: e.description || e.category, sub: 'Expense · ' + rm(e.amount), go: 'sub:money'}))];
+    },
+    stats() {
+      const k = ym(new Date()), L = bills.filter(b => b.due && dueIn(b, k) && !isPaid(b, k));
+      return {spent: sum(exps.filter(e => (e.date || '').startsWith(k))), unpaid: L.length, unpaidAmt: sum(L)};
+    },
     subscribe(u) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('bills', x => { bills = x; });

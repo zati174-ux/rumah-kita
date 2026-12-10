@@ -182,6 +182,10 @@ export function initRecipes(c) {
       const t = today(), lim = c.ymd(new Date(Date.now() + 7 * 864e5));
       return meals.filter(m => m.status !== 'cooked' && m.date >= t && m.date <= lim).map(m => ({d: m.date, t: '', ic: SI[m.slot] || '🍽️', text: m.name, sub: m.slot}));
     },
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return recipes.filter(r => h(r.name) || (r.ingredients || []).some(i => h(i.name))).map(r => ({ic: '🍽️', text: r.name, sub: 'Recipe', go: 'sub:recipes'}));
+    },
     subscribe(u) {
       const f = (n, key, set) => u.push(onSnapshot(col(n), {includeMetadataChanges: true}, s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); if (!s.metadata.fromCache) loaded[key] = true; c.redraw(); if (key !== 'shopping') sync(); }, err));
       f('recipes', 'recipes', x => { recipes = x; });

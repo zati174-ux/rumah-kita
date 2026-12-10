@@ -79,3 +79,6 @@ img.av{object-fit:cover;background:none;padding:0;display:block}
 
 .photos2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .photos2 img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:16px;cursor:pointer}
+
+.chk.rec{border-style:dashed}
+.sb{display:block;width:100%;text-align:left;border:0;border-radius:99px;background:var(--card);box-shadow:var(--sh);padding:12px 18px;color:var(--mu);font:400 16px 'DM Sans';margin:0 0 12px;cursor:pointer}

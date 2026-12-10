@@ -129,9 +129,13 @@ export function initCalendar(c) {
       for (let i = 0; i < 180; i++) {
         const d = new Date(t); d.setDate(t.getDate() + i);
         const k = c.ymd(d);
-        evOn(k).filter(e => (e.status || 'Upcoming') === 'Upcoming').forEach(e => out.push({d: k, t: e.time || '', ic: (CATS[e.category] || CATS.Other)[0], text: e.title, sub: e.place || ''}));
+        evOn(k).filter(e => (e.status || 'Upcoming') === 'Upcoming').forEach(e => out.push({d: k, t: e.time || '', ic: (CATS[e.category] || CATS.Other)[0], text: e.title, sub: e.place || '', cat: e.category}));
       }
       return out;
+    },
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return events.filter(e => h(e.title) || h(e.place) || h(e.note)).map(e => ({ic: (CATS[e.category] || CATS.Other)[0], text: e.title, sub: 'Event · ' + dmy(e.date), go: 'tab:calendar'}));
     },
     subscribe(u) { u.push(onSnapshot(col(), s => { events = s.docs.map(d => ({id: d.id, ...d.data()})); c.redraw(); }, err)); },
     reset() { events = []; },

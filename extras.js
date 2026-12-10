@@ -123,6 +123,10 @@ export function initExtras(c) {
       const lim = c.ymd(new Date(Date.now() + 180 * 864e5)), t = today();
       return items.filter(h => DATED.includes(h.type) && h.date && h.date.length === 10 && h.date <= lim).map(h => ({d: h.date, t: '', ic: HT[h.type], text: h.title, sub: h.type, over: h.date < t}));
     },
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return [...wishes.filter(w => h(w.title)).map(w => ({ic: '🌟', text: w.title, sub: 'Wishlist', go: 'sub:wishlist'})), ...goals.filter(g => h(g.name)).map(g => ({ic: '🎯', text: g.name, sub: 'Savings goal', go: 'sub:savings'})), ...notes.filter(n => h(n.title) || h(n.body) || (n.items || []).some(i => h(i.t))).map(n => ({ic: '📝', text: n.title, sub: 'Note', go: 'sub:notes'})), ...items.filter(i => h(i.title) || h(i.note)).map(i => ({ic: HT[i.type] || '🏡', text: i.title, sub: 'Household · ' + i.type, go: 'sub:household'}))];
+    },
     subscribe(u) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('wishes', x => { wishes = x; });

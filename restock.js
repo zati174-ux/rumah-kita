@@ -123,6 +123,13 @@ export function initRestock(c) {
   return {
     view: () => `<h1>Restock</h1>${c.pills(['Shopping', 'Inventory'], rt, 'rt')}${rt === 'Shopping' ? shopView() : invView()}`,
     fab: () => rt === 'Inventory' ? '<button class="btn fab" data-a="newinv">+ Add to stock</button>' : '<button class="btn fab" data-a="newshop">+ Add item</button>',
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return [...shop.filter(s => h(s.name)).map(s => ({ic: '🛒', text: s.name, sub: 'Shopping list', go: 'tab:restock'})), ...inv.filter(i => h(i.name)).map(i => ({ic: ICO[i.location] || '🍳', text: i.name, sub: 'Inventory · ' + i.qty + ' ' + i.unit, go: 'tab:restock'}))];
+    },
+    stats() {
+      return {shop: shop.filter(s => !s.done).length, low: inv.filter(isLow).length, soon: inv.filter(i => { const d = daysLeft(i); return d !== null && d <= 3; }).length};
+    },
     subscribe(u) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('shopping', x => { shop = x; });

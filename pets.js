@@ -123,6 +123,11 @@ export function initPets(c) {
       recs.filter(r => r.type === 'appt' && r.status !== 'Done' && r.date).forEach(r => { const p = pets.find(x => x.id === r.petId); if (p) out.push({d: r.date, t: r.time || '', ic: '🐾', text: p.name + ': ' + r.title, sub: r.kind, over: r.date < t}); });
       return out;
     },
+    hasPets: () => pets.length > 0,
+    search(q) {
+      const h = s => String(s || '').toLowerCase().includes(q);
+      return [...pets.filter(p => h(p.name) || h(p.breed)).map(p => ({ic: SPECIES[p.species] || '🐾', text: p.name, sub: 'Pet', go: 'sub:pets'})), ...recs.filter(r => h(r.title) || h(r.brand) || h(r.note)).map(r => { const p = pets.find(x => x.id === r.petId); return {ic: '🐾', text: r.title || r.brand, sub: (p ? p.name + ' · ' : '') + r.type, go: 'sub:pets'}; })];
+    },
     subscribe(u) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('pets', x => { pets = x.sort((a, b) => a.name.localeCompare(b.name)); });
