@@ -25,7 +25,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "1.7";
+const VERSION = "1.8";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -43,7 +43,7 @@ const hh_ = () => doc(db, 'household', 'main');
 const taskRef = id => doc(db, 'household', 'main', 'tasks', id);
 
 let user = null, people = {}, hh = {}, tasks = [], nudges = [], tab = 'home', sub = '', filt = 'All', tcat = 'All categories', tdate = 'Any date', unsubs = [];
-let open = {ov: 1, td: 1, up: 1, dn: 0};
+let open = {imp: 1, ov: 1, td: 1, up: 1, dn: 0};
 const nameOf = u => (people[u] && people[u].name) || 'Partner';
 const av = (u, c = '') => {
   if (!u) return '';
@@ -135,7 +135,8 @@ const IC = {
   more: '<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>'
 };
 const pills = (a, cur, act) => `<div class="pills">${a.map(x => `<button class="pill ${x === cur ? 'on' : ''}" data-a="${act}" data-v="${x}">${x}</button>`).join('')}</div>`;
-const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
+// important (high priority) tasks first, then the soonest due date
+const byDue = (a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0);
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const BK = initBackup({db, user: () => user, hh: () => hh, hhRef: hh_, toast, sheet, ymd});
@@ -210,8 +211,9 @@ function tasksView() {
     && (tcat === 'All categories' || x.category === tcat)
     && (tdate === 'Any date' || (tdate === 'Today' ? x.due === t : x.due && x.due >= t && x.due <= wk)));
   if (filt === 'Archived') return `<h1>Tasks</h1>${filterRows()}<div class="card">${f.map(taskRow).join('') || '<p class="mu">No archived tasks.</p>'}</div>`;
-  const ov = f.filter(x => !x.done && x.due && x.due < t).sort(byDue), dn = f.filter(x => x.done);
-  return `<h1>Tasks</h1>${filterRows()}${ov.length ? grp('ov', '⚠️ Overdue', ov) : ''}${grp('td', '☀️ Today', f.filter(x => !x.done && x.due === t))}${grp('up', '🗓️ Coming up', f.filter(x => !x.done && (!x.due || x.due > t)).sort(byDue))}${grp('dn', '✅ Done', dn)}${dn.length ? '<button class="btn g" data-a="archdone">Archive done tasks</button>' : ''}`;
+  const imp = f.filter(x => !x.done && x.priority).sort(byDue), g = f.filter(x => x.done || !x.priority);
+  const ov = g.filter(x => !x.done && x.due && x.due < t).sort(byDue), dn = g.filter(x => x.done);
+  return `<h1>Tasks</h1>${filterRows()}${imp.length ? grp('imp', '❗ Important', imp) : ''}${ov.length ? grp('ov', '⚠️ Overdue', ov) : ''}${grp('td', '☀️ Today', g.filter(x => !x.done && x.due === t).sort(byDue))}${grp('up', '🗓️ Coming up', g.filter(x => !x.done && (!x.due || x.due > t)).sort(byDue))}${grp('dn', '✅ Done', dn)}${dn.length ? '<button class="btn g" data-a="archdone">Archive done tasks</button>' : ''}`;
 }
 
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;

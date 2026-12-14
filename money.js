@@ -1,5 +1,5 @@
 // money.js - Bills and Money for Rumah Kita (added in version 0.2)
-import {doc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion, arrayRemove} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import {doc, getDoc, setDoc, collection, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion, arrayRemove} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const CATS = ['Food', 'Household', 'Pets', 'Bills', 'Transport', 'Personal', 'Other'];
 const COL = ['#2f7de1', '#10a38c', '#8a7ff0', '#f4a259', '#7fdbe6', '#e879a8', '#b6c2d9'];
@@ -15,6 +15,22 @@ const lbl = k => k.length === 4 ? k : MN[+k.slice(5) - 1] + ' ' + k.slice(0, 4);
 const sum = a => a.reduce((s, b) => s + (+b.amount || 0), 0);
 
 const BCATS = ['Loan', 'Utility', 'Rent / Mortgage', 'Insurance', 'Subscription', 'Phone & Internet', 'Education', 'Credit card', 'Other'];
+
+// Shrink a receipt photo so it is small enough to store (about 100 KB)
+function shrinkPhoto(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      res(cv.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = rej;
+    img.src = url;
+  });
+}
 
 export function initMoney(c) {
   let bills = [], exps = [], bm = ym(new Date()), mp = 'Month', mk = ym(new Date()), bcat = 'All';
@@ -83,18 +99,56 @@ export function initMoney(c) {
     const seg = CATS.map((k, i) => { const v = tot ? by(e => e.category === k) / tot * 100 : 0, s = `${COL[i]} ${acc}% ${acc + v}%`; acc += v; return s; }).join(',');
     const legend = CATS.map((k, i) => by(e => e.category === k) ? `<span class="mu" style="white-space:nowrap"><span style="color:${COL[i]}">●</span>&nbsp;${k}&nbsp;${rm(by(e => e.category === k))}</span> ` : '').join('');
     const people = ids().map(u => { const v = by(e => e.paidBy === u); return `<div class="row"><b style="width:64px">${c.esc(c.nameOf(u))}</b><div class="grow"><div class="bar"><i style="width:${tot ? v / tot * 100 : 0}%"></i></div></div><b>${rm(v)}</b></div>`; }).join('');
-    const list = E.slice().sort((a, b) => a.date < b.date ? 1 : -1).map(e => `<div class="row"><span class="ic">${e.billId ? '🔗' : ICO[e.category] || '✨'}</span><div class="grow" data-a="ee" data-v="${e.id}"><b>${c.esc(e.description || e.category)}</b><span class="mu">${c.meta([c.nameOf(e.paidBy) + ' paid', e.shared ? 'Shared' : 'Personal', e.category, e.date.slice(5)])}</span></div><b>${rm(e.amount)}</b></div>`).join('');
-    return `<h1>Money</h1>${c.pills(['Month', 'Year'], mp, 'mp')}${nav('mn', lbl(p))}<div class="card" style="text-align:center"><div class="donut" style="background:conic-gradient(${tot ? seg : '#b6c2d9 0 100%'})"><div>${rm(tot)}</div></div>${legend}</div><div class="card"><b>Budget</b>${bud ? `<div class="bar"><i style="width:${Math.min(100, tot / bud * 100)}%"></i></div><span class="mu">${rm(tot)} of ${rm(bud)} · ${tot > bud ? 'over budget' : rm(bud - tot) + ' left'}</span>` : '<p class="mu">No budget set yet.</p>'}<br><button class="btn" style="margin-top:10px" data-a="bud">${b ? 'Change' : 'Set'} monthly budget</button></div><div class="card"><h2>Spending by person</h2>${people}<span class="mu">Shared ${rm(by(e => e.shared))} · Personal ${rm(by(e => !e.shared))}</span></div><div class="card"><h2>Expenses</h2>${list || '<p class="mu">No expenses in this period.</p>'}<button class="btn g" data-a="csv">⬇ Export all as CSV</button></div>`;
+    const list = E.slice().sort((a, b) => a.date < b.date ? 1 : -1).map(e => `<div class="row"><span class="ic">${e.billId ? '🔗' : ICO[e.category] || '✨'}</span><div class="grow" data-a="ee" data-v="${e.id}"><b>${c.esc(e.description || e.category)}</b><span class="mu">${c.meta([c.nameOf(e.paidBy) + ' paid', e.shared ? 'Shared' : 'Personal', e.category, e.date.slice(5), e.receipt && '🧾'])}</span></div><b>${rm(e.amount)}</b></div>`).join('');
+    const two = ids(), shared = E.filter(e => e.shared), st = sum(shared);
+    let bal = '';
+    if (two.length === 2 && st > 0) {
+      const diff = sum(shared.filter(e => e.paidBy === two[0])) - st / 2;
+      bal = Math.abs(diff) < 0.5 ? 'All even ✓' : `${c.esc(c.nameOf(diff > 0 ? two[1] : two[0]))} owes ${c.esc(c.nameOf(diff > 0 ? two[0] : two[1]))} ${rm(Math.abs(diff))}`;
+    }
+    return `<h1>Money</h1>${c.pills(['Month', 'Year'], mp, 'mp')}${nav('mn', lbl(p))}<div class="card" style="text-align:center"><div class="donut" style="background:conic-gradient(${tot ? seg : '#b6c2d9 0 100%'})"><div>${rm(tot)}</div></div>${legend}</div><div class="card"><b>Budget</b>${bud ? `<div class="bar"><i style="width:${Math.min(100, tot / bud * 100)}%"></i></div><span class="mu">${rm(tot)} of ${rm(bud)} · ${tot > bud ? 'over budget' : rm(bud - tot) + ' left'}</span>` : '<p class="mu">No budget set yet.</p>'}<br><button class="btn" style="margin-top:10px" data-a="bud">${b ? 'Change' : 'Set'} monthly budget</button></div><div class="card"><h2>Spending by person</h2>${people}<span class="mu">Shared ${rm(by(e => e.shared))} · Personal ${rm(by(e => !e.shared))}</span></div>${bal ? `<div class="card"><h2>Shared expenses</h2><b>${bal}</b><br><span class="mu">Shared spending of ${rm(st)} split equally between you, for this period.</span></div>` : ''}<div class="card"><h2>Expenses</h2>${list || '<p class="mu">No expenses in this period.</p>'}<button class="btn g" data-a="csv">⬇ Export all as CSV</button></div>`;
+  }
+
+  function showReceipt(id) {
+    getDoc(dref('receipts', id)).then(s => {
+      if (!s.exists()) { c.toast('Receipt not found'); return; }
+      const d = document.createElement('div');
+      d.className = 'ov'; d.style.cssText = 'align-items:center;z-index:30';
+      d.innerHTML = `<img src="${s.data().data}" style="max-width:94%;max-height:86vh;border-radius:16px" alt="">`;
+      d.onclick = () => d.remove();
+      document.body.appendChild(d);
+    }).catch(err);
   }
 
   function expSheet(e) {
-    c.sheet(e ? 'Edit expense' : 'Add expense', `<label class="mu">Amount (RM)</label><input id="e-a" type="number" inputmode="decimal" value="${e ? e.amount : ''}"><label class="mu">Category</label><select id="e-c">${CATS.map(k => `<option ${e && e.category === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Date</label><input id="e-d" type="date" value="${c.esc(e ? e.date : c.ymd(new Date()))}"><label class="mu">Who paid</label><select id="e-p">${opts(e ? e.paidBy : c.user().uid)}</select><label class="mu">Shared or personal</label><select id="e-s"><option value="1">Shared</option><option value="0" ${e && !e.shared ? 'selected' : ''}>Personal</option></select><label class="mu">Description</label><input id="e-t" value="${c.esc(e && e.description)}">`, () => {
+    let receipt = null, busy = false;
+    c.sheet(e ? 'Edit expense' : 'Add expense', `<label class="mu">Amount (RM)</label><input id="e-a" type="number" inputmode="decimal" value="${e ? e.amount : ''}"><label class="mu">Category</label><select id="e-c">${CATS.map(k => `<option ${e && e.category === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Date</label><input id="e-d" type="date" value="${c.esc(e ? e.date : c.ymd(new Date()))}"><label class="mu">Who paid</label><select id="e-p">${opts(e ? e.paidBy : c.user().uid)}</select><label class="mu">Shared or personal</label><select id="e-s"><option value="1">Shared</option><option value="0" ${e && !e.shared ? 'selected' : ''}>Personal</option></select><label class="mu">Description</label><input id="e-t" value="${c.esc(e && e.description)}"><label class="mu">Receipt photo (optional)</label><div class="pills" style="padding:0 0 8px"><button class="pill" id="e-cam" type="button">📷 Take photo</button><button class="pill" id="e-gal" type="button">🖼️ From gallery</button>${e && e.receipt ? '<button class="pill" id="e-view" type="button">🧾 View receipt</button>' : ''}</div><p class="mu" id="e-msg"></p>`, () => {
       const amount = parseFloat($('#e-a').value), date = $('#e-d').value;
       if (!(amount > 0) || !date) { c.toast('Please add an amount and date'); return false; }
       const data = {amount, category: $('#e-c').value, date, paidBy: $('#e-p').value, shared: $('#e-s').value === '1', description: $('#e-t').value.trim(), updatedBy: c.user().uid, updatedAt: serverTimestamp()};
-      if (e) updateDoc(dref('expenses', e.id), data).catch(err);
-      else addDoc(col('expenses'), {...data, createdBy: c.user().uid, createdAt: serverTimestamp()}).catch(err);
-    }, e && (() => deleteDoc(dref('expenses', e.id)).catch(err)));
+      if (busy) { c.toast('The photo is still loading…'); return false; }
+      const ref = e ? dref('expenses', e.id) : doc(col('expenses')), flag = receipt ? {receipt: true} : {};
+      if (e) updateDoc(ref, {...data, ...flag}).catch(err);
+      else setDoc(ref, {...data, ...flag, createdBy: c.user().uid, createdAt: serverTimestamp()}).catch(err);
+      if (receipt) setDoc(dref('receipts', ref.id), {data: receipt, by: c.user().uid, at: serverTimestamp()}).catch(err);
+    }, e && (() => { deleteDoc(dref('expenses', e.id)).catch(err); if (e.receipt) deleteDoc(dref('receipts', e.id)).catch(err); }));
+    const pick = camera => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*'; inp.style.display = 'none';
+      if (camera) inp.setAttribute('capture', 'environment');
+      document.body.appendChild(inp);
+      inp.onchange = async () => {
+        const f = inp.files[0]; inp.remove();
+        if (!f) return;
+        busy = true; $('#e-msg').textContent = 'Getting your photo ready…';
+        try { receipt = await shrinkPhoto(f); $('#e-msg').textContent = '🧾 Receipt photo ready'; } catch (x) { err(x); $('#e-msg').textContent = 'Could not read that photo'; }
+        busy = false;
+      };
+      inp.click();
+    };
+    $('#e-cam').onclick = () => pick(true);
+    $('#e-gal').onclick = () => pick(false);
+    if (e && e.receipt) $('#e-view').onclick = () => showReceipt(e.id);
   }
 
   function budSheet() {

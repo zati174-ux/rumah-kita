@@ -14,7 +14,7 @@ const href = u => /^https?:/.test(u) ? u : 'https://' + u;
 const dmy = d => { const x = new Date(d + 'T00:00'); return x.getDate() + ' ' + MN[x.getMonth()]; };
 
 export function initRestock(c) {
-  let shop = [], inv = [], rt = 'Shopping', loc = 'All';
+  let shop = [], inv = [], usual = [], rt = 'Shopping', loc = 'All';
   const col = n => collection(c.db, 'household', 'main', n);
   const dref = (n, id) => doc(c.db, 'household', 'main', n, id);
   const err = e => console.error(e);
@@ -34,16 +34,16 @@ export function initRestock(c) {
   function shopView() {
     const rows = shop.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || a.name.localeCompare(b.name)).map(s => `<div class="row ${s.done ? 'done' : ''}"><button class="chk ${s.done ? 'on' : ''}" data-a="sb" data-v="${s.id}">${s.done ? '✓' : ''}</button><div class="grow" data-a="se" data-v="${s.id}"><b>${c.esc(s.name)}</b><span class="mu">${c.meta([s.qty + ' ' + s.unit, s.category, s.note && c.esc(s.note), 'added by ' + c.nameOf(s.addedBy), s.source === 'low-stock' ? 'low stock' : ''])}</span></div>${s.link ? `<a class="tag p" href="${c.esc(href(s.link))}" target="_blank" rel="noopener">🔗 ${c.esc(site(s.link))}</a>` : ''}${s.done ? (s.stocked ? '<span class="tag">✓ in stock</span>' : `<button class="tag" style="border:0" data-a="ts" data-v="${s.id}">+ stock</button>`) : ''}</div>`).join('');
     const nDone = shop.filter(s => s.done).length;
-    return `<div class="pills">${QUICK.map((q, i) => `<button class="pill" data-a="qa" data-v="${i}">+ ${c.esc(q[0])}</button>`).join('')}</div><div class="card">${rows || '<p class="mu">Your list is empty. Tap a quick-add above, or + Add item.</p>'}${nDone ? `<button class="btn g" data-a="clr">Clear ${nDone} bought item${nDone > 1 ? 's' : ''}</button>` : ''}</div><p class="mu">Tick an item when you buy it and it is added to your inventory automatically. Untick to undo.</p>`;
+    return `<div class="pills">${QUICK.map((q, i) => `<button class="pill" data-a="qa" data-v="${i}">+ ${c.esc(q[0])}</button>`).join('') + usual.map(u => `<button class="pill" data-a="qu" data-v="${u.id}">+ ${c.esc(u.name)}</button>`).join('') + '<button class="pill" data-a="usman">⚙️ Usual items</button>'}</div><div class="card">${rows || '<p class="mu">Your list is empty. Tap a quick-add above, or + Add item.</p>'}${nDone ? `<button class="btn g" data-a="clr">Clear ${nDone} bought item${nDone > 1 ? 's' : ''}</button>` : ''}</div><p class="mu">Tick an item when you buy it and it is added to your inventory automatically. Untick to undo.</p>`;
   }
 
   function shopSheet(s) {
-    c.sheet(s ? 'Edit item' : 'Add shopping item', `<label class="mu">Item name</label><input id="s-n" value="${c.esc(s && s.name)}"><label class="mu">Category</label><select id="s-c">${opt(SCATS, s && s.category)}</select><label class="mu">Quantity</label><input id="s-q" type="number" inputmode="decimal" value="${s ? s.qty : 1}"><label class="mu">Unit</label><select id="s-u">${opt(UNITS, s && s.unit)}</select><label class="mu">Note</label><input id="s-t" value="${c.esc(s && s.note)}"><label class="mu">Shop link (optional)</label><input id="s-l" type="url" value="${c.esc(s && s.link)}">`, () => {
+    c.sheet(s ? 'Edit item' : 'Add shopping item', `<label class="mu">Item name</label><input id="s-n" value="${c.esc(s && s.name)}"><label class="mu">Category</label><select id="s-c">${opt(SCATS, s && s.category)}</select><label class="mu">Quantity</label><input id="s-q" type="number" inputmode="decimal" value="${s ? s.qty : 1}"><label class="mu">Unit</label><select id="s-u">${opt(UNITS, s && s.unit)}</select><label class="mu">Note</label><input id="s-t" value="${c.esc(s && s.note)}"><label class="mu">Shop link (optional)</label><input id="s-l" type="url" value="${c.esc(s && s.link)}">${s ? '' : '<label class="mu">Remember as a usual item?</label><select id="s-r"><option>No</option><option>Yes</option></select>'}`, () => {
       const name = $('#s-n').value.trim();
       if (!name) { c.toast('Please add an item name'); return false; }
       const data = {name, category: $('#s-c').value, qty: parseFloat($('#s-q').value) || 1, unit: $('#s-u').value, note: $('#s-t').value.trim(), link: $('#s-l').value.trim()};
       if (s) updateDoc(dref('shopping', s.id), {...data, updatedBy: uid(), updatedAt: serverTimestamp()}).catch(err);
-      else { const m = addShop(data); if (m.startsWith('Already')) { c.toast('That item is already on your list'); return false; } }
+      else { const m = addShop(data); if (m.startsWith('Already')) { c.toast('That item is already on your list'); return false; } if ($('#s-r') && $('#s-r').value === 'Yes' && !usual.find(u => u.name.toLowerCase() === name.toLowerCase())) addDoc(col('usual'), {name, category: data.category, qty: data.qty, unit: data.unit}).catch(err); }
     }, s && (() => deleteDoc(dref('shopping', s.id)).catch(err)));
   }
 
@@ -70,6 +70,10 @@ export function initRestock(c) {
   }
 
   // For items ticked in an earlier version that never reached the inventory
+  function usualManage() {
+    c.sheet('Usual items', usual.map(u => `<div class="row"><div class="grow"><b>${c.esc(u.name)}</b><span class="mu">${u.qty} ${u.unit} · ${u.category}</span></div><button class="tag p" style="border:0" data-a="usdel" data-v="${u.id}">Remove</button></div>`).join('') || '<p class="mu">No usual items yet. When you add a shopping item, choose “Remember as a usual item”.</p>', () => {});
+  }
+
   function toStock(id) {
     const s = shop.find(x => x.id === id);
     if (!s) return;
@@ -134,11 +138,15 @@ export function initRestock(c) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('shopping', x => { shop = x; });
       f('inventory', x => { inv = x; });
+      f('usual', x => { usual = x; });
     },
-    reset() { shop = []; inv = []; },
+    reset() { shop = []; inv = []; usual = []; },
     actions: {
       rt: v => { rt = v; c.redraw(); },
       loc: v => { loc = v; c.redraw(); },
+      qu: id => { const u = usual.find(x => x.id === id); if (u) c.toast(addShop({name: u.name, category: u.category, qty: u.qty, unit: u.unit})); },
+      usman: usualManage,
+      usdel: id => { deleteDoc(dref('usual', id)).catch(err); const b = document.querySelector(`[data-a="usdel"][data-v="${id}"]`); if (b) b.closest('.row').remove(); },
       qa: v => { const q = QUICK[+v]; c.toast(addShop({name: q[0], category: q[1], qty: q[2], unit: q[3]})); },
       sb: bought,
       se: id => shopSheet(shop.find(x => x.id === id)),
