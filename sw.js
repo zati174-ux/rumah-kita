@@ -1,6 +1,6 @@
 // Rumah Kita offline helper. Tries the internet first, so updates appear quickly;
 // falls back to the saved copy when you are offline.
-const CACHE = 'rumah-kita-v15';
+const CACHE = 'rumah-kita-v16';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'money.js', 'restock.js', 'calendar.js', 'pets.js', 'profiles.js', 'recipes.js', 'extras.js', 'memories.js', 'backup.js', 'notify.js', 'manifest.webmanifest', 'icon-192.png'];
 const EXTRA_HOSTS = ['www.gstatic.com', 'fonts.gstatic.com', 'fonts.googleapis.com'];
 
@@ -11,6 +11,20 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
+});
+// Phone alerts from the reminder service
+self.addEventListener('push', e => {
+  let j = {};
+  try { j = e.data.json(); } catch (x) { j = {title: 'Rumah Kita', body: e.data ? e.data.text() : ''}; }
+  const p = j.notification || j.data || j;
+  e.waitUntil(self.registration.showNotification(p.title || 'Rumah Kita', {body: p.body || '', icon: 'icon-192.png', badge: 'icon-192.png', data: {url: p.url || './'}}));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
+    for (const c of list) if ('focus' in c) return c.focus();
+    return clients.openWindow((e.notification.data && e.notification.data.url) || './');
+  }));
 });
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);

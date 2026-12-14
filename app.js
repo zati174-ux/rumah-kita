@@ -25,7 +25,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "1.5";
+const VERSION = "1.7";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -139,7 +139,7 @@ const byDue = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1;
 const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, hhRef: hh_, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const BK = initBackup({db, user: () => user, hh: () => hh, hhRef: hh_, toast, sheet, ymd});
-const NF = initNotify({db, user: () => user, people: () => people, esc, meta, pills, redraw: () => draw(), summary: () => summaryData()});
+const NF = initNotify({db, app, hh: () => hh, hhRef: hh_, sheet, user: () => user, people: () => people, esc, meta, pills, redraw: () => draw(), summary: () => summaryData()});
 const MM = initMemories({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const X = initExtras({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const RC = initRecipes({db, pickPhoto, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
@@ -230,9 +230,23 @@ function draw() {
 }
 
 // ---------- pop-up forms ----------
+// Going back: swiping back (or the back button) returns to the page before instead of leaving the app
+let sheetOpen = false, skipPop = 0;
+function closeOv() { $('#ov').innerHTML = ''; if (sheetOpen) { sheetOpen = false; skipPop++; history.back(); } }
+function nav(t, s) { if (t === tab && s === sub) return; tab = t; sub = s; history.pushState({tab, sub}, ''); draw(); }
+window.addEventListener('popstate', e => {
+  if (skipPop > 0) { skipPop--; return; }
+  if (sheetOpen) { sheetOpen = false; $('#ov').innerHTML = ''; return; }
+  const st = e.state;
+  if (!st || st.sheet) return;
+  tab = st.tab; sub = st.sub; draw();
+});
+history.replaceState({tab: 'home', sub: ''}, '');
+
 function sheet(title, body, save, del) {
   $('#ov').innerHTML = `<div class="ov"><div class="sheet"><h2>${title}</h2>${body}<div class="btns">${del ? '<button class="btn g red" id="sd">Delete</button>' : ''}<button class="btn g" id="sx">Cancel</button><button class="btn" id="ss">Save</button></div></div></div>`;
-  const close = () => { $('#ov').innerHTML = ''; };
+  history.pushState({sheet: 1}, ''); sheetOpen = true;
+  const close = closeOv;
   $('#sx').onclick = close;
   $('#ss').onclick = () => { if (save() !== false) close(); };
   if (del) $('#sd').onclick = () => {
@@ -260,6 +274,7 @@ function taskSheet(t) {
 // Search everything: the box and its results live in their own pop-up so typing is never interrupted
 function searchSheet() {
   $('#ov').innerHTML = `<div class="ov" style="align-items:flex-start"><div class="sheet" style="border-radius:0 0 26px 26px;max-height:92dvh"><input id="s-q" placeholder="Search everything" style="margin-top:0"><div id="s-r"><p class="mu">Search tasks, bills, expenses, events, notes, recipes, pets and more.</p></div><div class="btns"><button class="btn g" data-a="closeov">Close</button></div></div></div>`;
+  history.pushState({sheet: 1}, ''); sheetOpen = true;
   const inp = $('#s-q');
   inp.oninput = () => {
     const q = inp.value.trim().toLowerCase();
@@ -302,8 +317,8 @@ document.addEventListener('click', e => {
   if (!el) return;
   const a = el.dataset.a, v = el.dataset.v;
   const act = {
-    tab: () => { tab = v; sub = ''; draw(); },
-    sub: () => { sub = v; draw(); },
+    tab: () => nav(v, ''),
+    sub: () => nav(tab, v),
     tcat: () => { tcat = v; draw(); },
     tdate: () => { tdate = v; draw(); },
     archdone: () => tasks.filter(x => x.done && !x.archived).forEach(x => updateDoc(taskRef(x.id), {archived: true}).catch(console.error)),
@@ -315,17 +330,23 @@ document.addEventListener('click', e => {
     nseen: () => updateDoc(doc(db, 'household', 'main', 'nudges', v), {seen: true}).catch(console.error),
     qlog: () => PT.hasPets() ? PT.actions.plog() : toast('Add a pet first (More → Pets)'),
     search: searchSheet,
-    closeov: () => { $('#ov').innerHTML = ''; },
-    gosearch: () => { const [k, id] = v.split(':'); $('#ov').innerHTML = ''; if (k === 'tab') { tab = id; sub = ''; } else sub = id; draw(); },
+    closeov: () => closeOv(),
+    gosearch: () => { const [k, id] = v.split(':'); sheetOpen = false; $('#ov').innerHTML = ''; if (k === 'tab') nav(id, ''); else nav(tab, id); },
     myphoto: () => pickPhoto(p => setDoc(doc(db, 'people', user.uid), {photo: p}, {merge: true}).then(() => toast('Photo saved ✓')).catch(console.error)),
     theme: () => { theme = v.toLowerCase(); try { localStorage.setItem('rk-theme', theme); } catch (e) {} applyTheme(); draw(); },
     flt: () => { filt = v; draw(); },
     grp: () => { open[v] = !open[v]; draw(); },
     tog: () => {
       const t = tasks.find(x => x.id === v); if (!t) return;
-      const finishing = !t.done, again = finishing && repeats(t) && !t.spawned && t.due;
-      updateDoc(taskRef(v), {done: finishing, doneBy: user.uid, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp(), ...(again ? {spawned: true} : {})}).catch(console.error);
-      if (again) addDoc(collection(db, 'household', 'main', 'tasks'), {title: t.title, note: t.note || '', assignee: t.assignee || '', due: nextDue(t.due, t), priority: !!t.priority, category: t.category || 'Home', visibility: t.visibility || 'shared', owner: t.owner || '', repeat: t.repeat, every: t.every || 1, archived: false, done: false, createdBy: t.createdBy || user.uid, createdAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error);
+      // Unticking just reopens the task
+      if (t.done) { updateDoc(taskRef(v), {done: false, updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error); return; }
+      // Ticking asks who actually did it
+      const ids = Object.keys(people).sort();
+      sheet('Who did it?', `<label class="mu">${esc(t.title)}</label><select id="f-w">${ids.map(u => `<option value="${u}" ${u === (t.assignee || user.uid) ? 'selected' : ''}>${esc(nameOf(u))}</option>`).join('')}</select>`, () => {
+        const who = $('#f-w').value, again = repeats(t) && !t.spawned && t.due;
+        updateDoc(taskRef(v), {done: true, doneBy: who, doneAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp(), ...(again ? {spawned: true} : {})}).catch(console.error);
+        if (again) addDoc(collection(db, 'household', 'main', 'tasks'), {title: t.title, note: t.note || '', assignee: t.assignee || '', due: nextDue(t.due, t), priority: !!t.priority, category: t.category || 'Home', visibility: t.visibility || 'shared', owner: t.owner || '', repeat: t.repeat, every: t.every || 1, archived: false, done: false, createdBy: t.createdBy || user.uid, createdAt: serverTimestamp(), updatedBy: user.uid, updatedAt: serverTimestamp()}).catch(console.error);
+      });
     },
     edit: () => taskSheet(tasks.find(x => x.id === v)),
     new: () => taskSheet(),

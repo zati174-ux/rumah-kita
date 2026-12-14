@@ -14,8 +14,10 @@ const shift = (k, n) => { const [y, m] = k.split('-').map(Number); return ym(new
 const lbl = k => k.length === 4 ? k : MN[+k.slice(5) - 1] + ' ' + k.slice(0, 4);
 const sum = a => a.reduce((s, b) => s + (+b.amount || 0), 0);
 
+const BCATS = ['Loan', 'Utility', 'Rent / Mortgage', 'Insurance', 'Subscription', 'Phone & Internet', 'Education', 'Credit card', 'Other'];
+
 export function initMoney(c) {
-  let bills = [], exps = [], bm = ym(new Date()), mp = 'Month', mk = ym(new Date());
+  let bills = [], exps = [], bm = ym(new Date()), mp = 'Month', mk = ym(new Date()), bcat = 'All';
   const col = n => collection(c.db, 'household', 'main', n);
   const dref = (n, id) => doc(c.db, 'household', 'main', n, id);
   const err = e => console.error(e);
@@ -39,14 +41,14 @@ export function initMoney(c) {
   // ----- Bills -----
   function billsView() {
     const k = bm, t = c.ymd(new Date());
-    const L = bills.filter(b => b.due && dueIn(b, k)).sort((a, b) => dueDate(a, k) < dueDate(b, k) ? -1 : 1);
+    const L = bills.filter(b => b.due && dueIn(b, k) && (bcat === 'All' || b.category === bcat)).sort((a, b) => dueDate(a, k) < dueDate(b, k) ? -1 : 1);
     const pdL = L.filter(b => isPaid(b, k)), od = L.filter(b => !isPaid(b, k) && dueDate(b, k) < t).length;
     const hist = exps.filter(e => e.billId).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 8);
     const rows = L.map(b => {
       const d = dueDate(b, k), p = isPaid(b, k);
-      return `<div class="row ${p ? 'done' : ''}"><button class="chk ${p ? 'on' : ''}" data-a="bp" data-v="${b.id}">${p ? '✓' : ''}</button><div class="grow" data-a="be" data-v="${b.id}"><b>${c.esc(b.name)}</b><span class="mu">${c.meta([rm(b.amount), 'due ' + (+d.slice(8)) + ' ' + MN[+d.slice(5, 7) - 1], c.nameOf(b.payer) + ' pays', b.repeat])}</span></div><span class="tag ${p ? '' : 'p'}">${p ? 'Paid' : d < t ? 'Overdue' : 'Unpaid'}</span></div>`;
+      return `<div class="row ${p ? 'done' : ''}"><button class="chk ${p ? 'on' : ''}" data-a="bp" data-v="${b.id}">${p ? '✓' : ''}</button><div class="grow" data-a="be" data-v="${b.id}"><b>${c.esc(b.name)}</b><span class="mu">${c.meta([rm(b.amount), b.category, 'due ' + (+d.slice(8)) + ' ' + MN[+d.slice(5, 7) - 1], c.nameOf(b.payer) + ' pays', b.repeat])}</span></div><span class="tag ${p ? '' : 'p'}">${p ? 'Paid' : d < t ? 'Overdue' : 'Unpaid'}</span></div>`;
     }).join('');
-    return `<h1>Bills</h1>${nav('bm', lbl(k))}<div class="card"><b>${rm(sum(pdL))} of ${rm(sum(L))} paid</b><div class="bar"><i style="width:${L.length ? sum(pdL) / sum(L) * 100 : 0}%"></i></div><span class="mu">${pdL.length} of ${L.length} paid · ${L.length - pdL.length} remaining${od ? ' · ' + od + ' overdue' : ''}</span></div><div class="card">${rows || '<p class="mu">No bills due this month. Tap + Bill to add one.</p>'}<p class="mu">Tap a bill name to edit it. Ticking a bill as paid also records one expense, so nothing is counted twice.</p></div><div class="card"><h2>Payment history</h2>${hist.map(e => `<div class="row"><span class="ic">🧾</span><div class="grow"><b>${c.esc(e.description)}</b><span class="mu">${c.meta([e.date, c.nameOf(e.paidBy) + ' paid'])}</span></div><b>${rm(e.amount)}</b></div>`).join('') || '<p class="mu">Paid bills will appear here.</p>'}</div>`;
+    return `<h1>Bills</h1>${nav('bm', lbl(k))}${c.pills(['All', ...BCATS], bcat, 'bcat')}<div class="card"><b>${rm(sum(pdL))} of ${rm(sum(L))} paid</b><div class="bar"><i style="width:${L.length ? sum(pdL) / sum(L) * 100 : 0}%"></i></div><span class="mu">${pdL.length} of ${L.length} paid · ${L.length - pdL.length} remaining${od ? ' · ' + od + ' overdue' : ''}</span></div><div class="card">${rows || '<p class="mu">No bills due this month. Tap + Bill to add one.</p>'}<p class="mu">Tap a bill name to edit it. Ticking a bill as paid also records one expense, so nothing is counted twice.</p></div><div class="card"><h2>Payment history</h2>${hist.map(e => `<div class="row"><span class="ic">🧾</span><div class="grow"><b>${c.esc(e.description)}</b><span class="mu">${c.meta([e.date, c.nameOf(e.paidBy) + ' paid'])}</span></div><b>${rm(e.amount)}</b></div>`).join('') || '<p class="mu">Paid bills will appear here.</p>'}</div>`;
   }
 
   function togglePay(id) {
@@ -63,10 +65,10 @@ export function initMoney(c) {
   }
 
   function billSheet(b) {
-    c.sheet(b ? 'Edit bill' : 'New bill', `<label class="mu">Bill name</label><input id="b-n" value="${c.esc(b && b.name)}"><label class="mu">Amount (RM)</label><input id="b-a" type="number" inputmode="decimal" value="${b ? b.amount : ''}"><label class="mu">Due date (first or next)</label><input id="b-d" type="date" value="${c.esc(b ? b.due : c.ymd(new Date()))}"><label class="mu">Who pays</label><select id="b-p">${opts(b && b.payer)}</select><label class="mu">Repeats</label><select id="b-r">${Object.keys(REP).map(r => `<option ${b && b.repeat === r ? 'selected' : ''}>${r}</option>`).join('')}</select><label class="mu">Notes</label><input id="b-t" value="${c.esc(b && b.note)}">`, () => {
+    c.sheet(b ? 'Edit bill' : 'New bill', `<label class="mu">Bill name</label><input id="b-n" value="${c.esc(b && b.name)}"><label class="mu">Amount (RM)</label><input id="b-a" type="number" inputmode="decimal" value="${b ? b.amount : ''}"><label class="mu">Due date (first or next)</label><input id="b-d" type="date" value="${c.esc(b ? b.due : c.ymd(new Date()))}"><label class="mu">What it is for</label><select id="b-k">${BCATS.map(k => `<option ${(b && b.category) === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Who pays</label><select id="b-p">${opts(b && b.payer)}</select><label class="mu">Repeats</label><select id="b-r">${Object.keys(REP).map(r => `<option ${b && b.repeat === r ? 'selected' : ''}>${r}</option>`).join('')}</select><label class="mu">Notes</label><input id="b-t" value="${c.esc(b && b.note)}">`, () => {
       const name = $('#b-n').value.trim(), amount = parseFloat($('#b-a').value), due = $('#b-d').value;
       if (!name || !(amount >= 0) || !due) { c.toast('Please add a name, amount and date'); return false; }
-      const data = {name, amount, due, payer: $('#b-p').value, repeat: $('#b-r').value, note: $('#b-t').value.trim(), updatedBy: c.user().uid, updatedAt: serverTimestamp()};
+      const data = {name, amount, due, category: $('#b-k').value, payer: $('#b-p').value, repeat: $('#b-r').value, note: $('#b-t').value.trim(), updatedBy: c.user().uid, updatedAt: serverTimestamp()};
       if (b) updateDoc(dref('bills', b.id), data).catch(err);
       else addDoc(col('bills'), {...data, paid: [], createdBy: c.user().uid, createdAt: serverTimestamp()}).catch(err);
     }, b && (() => deleteDoc(dref('bills', b.id)).catch(err)));
@@ -135,6 +137,7 @@ export function initMoney(c) {
     reset() { bills = []; exps = []; },
     actions: {
       bm: v => { bm = shift(bm, +v); c.redraw(); },
+      bcat: v => { bcat = v; c.redraw(); },
       bp: id => togglePay(id),
       be: id => billSheet(bills.find(x => x.id === id)),
       newbill: () => billSheet(),
