@@ -11,6 +11,7 @@ import {initProfiles} from "./profiles.js";
 import {initRecipes} from "./recipes.js";
 import {initExtras} from "./extras.js";
 import {initMemories} from "./memories.js";
+import {initSkincare} from "./skincare.js";
 import {initBackup} from "./backup.js";
 import {initNotify} from "./notify.js";
 
@@ -25,7 +26,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "1.8";
+const VERSION = "1.9";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -102,7 +103,7 @@ function denied(email) {
 // ---------- sign-in handling ----------
 onAuthStateChanged(auth, async u => {
   unsubs.forEach(f => f()); unsubs = []; user = u;
-  people = {}; hh = {}; tasks = []; nudges = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset(); RC.reset(); X.reset(); MM.reset();
+  people = {}; hh = {}; tasks = []; nudges = []; M.reset(); R.reset(); C.reset(); PT.reset(); PR.reset(); RC.reset(); X.reset(); MM.reset(); SK.reset();
   if (!u) return login();
   try { await getDoc(hh_()); }
   catch (e) { if (e.code === 'permission-denied') return denied(u.email); }
@@ -123,6 +124,7 @@ onAuthStateChanged(auth, async u => {
   RC.subscribe(unsubs);
   X.subscribe(unsubs);
   MM.subscribe(unsubs);
+  SK.subscribe(unsubs);
   draw();
 });
 
@@ -141,6 +143,7 @@ const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, h
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const BK = initBackup({db, user: () => user, hh: () => hh, hhRef: hh_, toast, sheet, ymd});
 const NF = initNotify({db, app, hh: () => hh, hhRef: hh_, sheet, user: () => user, people: () => people, esc, meta, pills, redraw: () => draw(), summary: () => summaryData()});
+const SK = initSkincare({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const MM = initMemories({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const X = initExtras({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const RC = initRecipes({db, pickPhoto, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
@@ -200,7 +203,7 @@ function home() {
   const td = tasks.filter(x => !x.done && !x.archived && x.due && x.due <= t).sort(byDue);
   const waves = nudges.map(n => `<div class="card" style="display:flex;align-items:center;gap:10px"><span style="font-size:24px">👋</span><div class="grow"><b>${esc(nameOf(n.from))} waved at you</b><br><span class="mu">${esc(n.title || '')}</span></div><button class="btn g" data-a="nseen" data-v="${n.id}">OK</button></div>`).join('');
   const quick = `<div class="pills"><button class="pill" data-a="new">+ Task</button><button class="pill" data-a="newexp">+ Expense</button><button class="pill" data-a="newshop">+ Shopping</button><button class="pill" data-a="newev">+ Event</button><button class="pill" data-a="qlog">🐾 Pet log</button><button class="pill" data-a="sub" data-v="profiles">🫶 Profiles</button></div>`;
-  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1><button class="sb" data-a="search">🔍 Search everything</button>${waves}${hero()}${quick}${M.homeCards()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}${completedCard()}`;
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1><button class="sb" data-a="search">🔍 Search everything</button>${waves}${hero()}${quick}${M.homeCards()}${SK.homeCard()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}${completedCard()}`;
 }
 
 const filterRows = () => pills(['All', 'Mine', 'Partner', 'Priority', 'Archived'], filt, 'flt') + pills(['All categories', ...TCATS], tcat, 'tcat') + pills(['Any date', 'Today', 'This week'], tdate, 'tdate');
@@ -219,14 +222,14 @@ function tasksView() {
 const soon = title => `<h1>${title}</h1><div class="card"><p>This part is coming in the next version. 🌱</p><p class="mu">Rumah Kita will grow one section at a time.</p></div>`;
 
 function moreView() {
-  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div><div class="row" data-a="sub" data-v="recipes"><span class="ic">🍳</span><div class="grow"><b>Recipes &amp; meal planner</b><span class="mu">Plan meals and fill your shopping list</span></div></div><div class="row" data-a="sub" data-v="wishlist"><span class="ic">🌟</span><div class="grow"><b>Wishlist</b><span class="mu">Things we would love to do or buy</span></div></div><div class="row" data-a="sub" data-v="savings"><span class="ic">🎯</span><div class="grow"><b>Savings</b><span class="mu">Goals and contributions</span></div></div><div class="row" data-a="sub" data-v="notes"><span class="ic">📝</span><div class="grow"><b>Notes &amp; checklists</b><span class="mu">Pin, share and archive</span></div></div><div class="row" data-a="sub" data-v="household"><span class="ic">🏡</span><div class="grow"><b>Household</b><span class="mu">Cleaning, appliances, warranties and contacts</span></div></div><div class="row" data-a="sub" data-v="memories"><span class="ic">📸</span><div class="grow"><b>Memories</b><span class="mu">Photos, albums and our timeline</span></div></div><div class="row" data-a="sub" data-v="summary"><span class="ic">📊</span><div class="grow"><b>Weekly summary</b><span class="mu">A look at the week</span></div></div><div class="row" data-a="sub" data-v="notify"><span class="ic">🔔</span><div class="grow"><b>Notifications</b><span class="mu">Choose what you are told about</span></div></div><div class="row" data-a="sub" data-v="backup"><span class="ic">💾</span><div class="grow"><b>Backup &amp; restore</b><span class="mu">Save a copy of everything</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Push alerts on your phone (next step) · Receipt photos</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
+  return `<h1>More</h1><div class="card"><div class="row" data-a="sub" data-v="bills"><span class="ic">🧾</span><div class="grow"><b>Bills</b><span class="mu">Monthly bills and payments</span></div></div><div class="row" data-a="sub" data-v="money"><span class="ic">💸</span><div class="grow"><b>Money</b><span class="mu">Expenses, budget and summaries</span></div></div><div class="row" data-a="sub" data-v="pets"><span class="ic">🐾</span><div class="grow"><b>Pets</b><span class="mu">Profiles, health, food and appointments</span></div></div><div class="row" data-a="sub" data-v="profiles"><span class="ic">🫶</span><div class="grow"><b>Our Profiles</b><span class="mu">Personal profiles and private medical records</span></div></div><div class="row" data-a="sub" data-v="recipes"><span class="ic">🍳</span><div class="grow"><b>Recipes &amp; meal planner</b><span class="mu">Plan meals and fill your shopping list</span></div></div><div class="row" data-a="sub" data-v="wishlist"><span class="ic">🌟</span><div class="grow"><b>Wishlist</b><span class="mu">Things we would love to do or buy</span></div></div><div class="row" data-a="sub" data-v="savings"><span class="ic">🎯</span><div class="grow"><b>Savings</b><span class="mu">Goals and contributions</span></div></div><div class="row" data-a="sub" data-v="notes"><span class="ic">📝</span><div class="grow"><b>Notes &amp; checklists</b><span class="mu">Pin, share and archive</span></div></div><div class="row" data-a="sub" data-v="household"><span class="ic">🏡</span><div class="grow"><b>Household</b><span class="mu">Cleaning, appliances, warranties and contacts</span></div></div><div class="row" data-a="sub" data-v="memories"><span class="ic">📸</span><div class="grow"><b>Memories</b><span class="mu">Photos, albums and our timeline</span></div></div><div class="row" data-a="sub" data-v="skincare"><span class="ic">🧴</span><div class="grow"><b>Skincare routine</b><span class="mu">Day and night steps with your products</span></div></div><div class="row" data-a="sub" data-v="summary"><span class="ic">📊</span><div class="grow"><b>Weekly summary</b><span class="mu">A look at the week</span></div></div><div class="row" data-a="sub" data-v="notify"><span class="ic">🔔</span><div class="grow"><b>Notifications</b><span class="mu">Choose what you are told about</span></div></div><div class="row" data-a="sub" data-v="backup"><span class="ic">💾</span><div class="grow"><b>Backup &amp; restore</b><span class="mu">Save a copy of everything</span></div></div></div><div class="card"><div class="row" data-a="name"><span class="ic">👤</span><div class="grow"><b>My name</b><span class="mu">${esc(nameOf(user.uid))}</span></div></div><div class="row" data-a="myphoto">${av(user.uid)}<div class="grow"><b>My photo</b><span class="mu">Tap to take or choose a photo</span></div></div><div class="row" data-a="rel"><span class="ic">💙</span><div class="grow"><b>Relationship start date</b><span class="mu">${esc(hh.relStart || 'Not set yet')}</span></div></div></div><div class="card"><h2>Appearance</h2>${pills(['Light', 'Dark', 'Auto'], theme[0].toUpperCase() + theme.slice(1), 'theme')}<p class="mu">Saved on this phone only. Your husband can choose his own.</p></div><div class="card"><h2>Coming soon</h2><p class="mu">Push alerts on your phone (next step) · Receipt photos</p></div><div class="card"><div class="row" data-a="out"><span class="ic">🚪</span><div class="grow"><b>Sign out of this device</b><span class="mu">${esc(user.email)}</span></div></div></div><p class="mu" style="text-align:center">Rumah Kita v${VERSION}</p>`;
 }
 
 function draw() {
   if (!user) return;
-  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view(), memories: () => MM.view(), backup: () => BK.view(), summary: () => NF.summaryView(), notify: () => NF.settingsView(), ...X.views};
+  const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view(), memories: () => MM.view(), skincare: () => SK.view(), backup: () => BK.view(), summary: () => NF.summaryView(), notify: () => NF.settingsView(), ...X.views};
   const v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => R.view(), calendar: () => C.view(), more: moreView}[tab]();
-  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : sub === 'memories' ? MM.fab() : sub && X.views[sub] ? X.fab(sub) : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
+  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : sub === 'memories' ? MM.fab() : sub === 'skincare' ? SK.fab() : sub && X.views[sub] ? X.fab(sub) : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
   const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
   $('#app').innerHTML = `<div class="wrap">${v}</div>${fab}<nav>${nav}</nav>`;
 }
@@ -281,7 +284,7 @@ function searchSheet() {
   inp.oninput = () => {
     const q = inp.value.trim().toLowerCase();
     if (q.length < 2) { $('#s-r').innerHTML = '<p class="mu">Type at least 2 letters.</p>'; return; }
-    const res = [...tasks.filter(t => (t.title + ' ' + (t.note || '')).toLowerCase().includes(q)).map(t => ({ic: '✅', text: t.title, sub: 'Task', go: 'tab:tasks'})), ...M.search(q), ...R.search(q), ...C.search(q), ...PT.search(q), ...RC.search(q), ...X.search(q), ...MM.search(q)].slice(0, 30);
+    const res = [...tasks.filter(t => (t.title + ' ' + (t.note || '')).toLowerCase().includes(q)).map(t => ({ic: '✅', text: t.title, sub: 'Task', go: 'tab:tasks'})), ...M.search(q), ...R.search(q), ...C.search(q), ...PT.search(q), ...RC.search(q), ...X.search(q), ...MM.search(q), ...SK.search(q)].slice(0, 30);
     $('#s-r').innerHTML = res.map(x => `<div class="row" data-a="gosearch" data-v="${x.go}"><span class="ic">${x.ic}</span><div class="grow"><b>${esc(x.text)}</b><span class="mu">${esc(x.sub)}</span></div></div>`).join('') || '<p class="mu">Nothing found.</p>';
   };
   inp.focus();
@@ -363,10 +366,11 @@ document.addEventListener('click', e => {
     ...RC.actions,
     ...X.actions,
     ...MM.actions,
+    ...SK.actions,
     ...BK.actions,
     ...NF.actions
   }[a];
-  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a] || RC.actions[a] || X.actions[a] || MM.actions[a] || BK.actions[a] || NF.actions[a])) return act(v);
+  if (act && (M.actions[a] || R.actions[a] || C.actions[a] || PT.actions[a] || PR.actions[a] || RC.actions[a] || X.actions[a] || MM.actions[a] || SK.actions[a] || BK.actions[a] || NF.actions[a])) return act(v);
   if (act) act();
 });
 
