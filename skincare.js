@@ -1,8 +1,9 @@
-// skincare.js - Daily skincare routines for Rumah Kita (added in version 1.9)
+// skincare.js - Daily skincare routines for Rumah Kita (version 2.0: active days and a tick for each step)
 import {collection, doc, addDoc, updateDoc, setDoc, deleteDoc, onSnapshot, query, where, serverTimestamp} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const TYPES = ['Cleanser', 'Oil cleanser', 'Toner', 'Essence', 'Serum', 'Treatment', 'Eye cream', 'Moisturiser', 'Sunscreen', 'Mask', 'Exfoliant', 'Lip care', 'Other'];
-const FREQ = ['Every day', 'Every other day', '2–3 times a week', 'Once a week', 'When needed'];
+const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHOW = [1, 2, 3, 4, 5, 6, 0];          // week shown Monday first
 const RED = 'background:rgba(217,83,79,.14);color:#d9534f';
 const $ = s => document.querySelector(s);
 
@@ -17,10 +18,12 @@ export function initSkincare(c) {
   const partner = () => Object.keys(c.people()).find(u => u !== uid()) || '';
   const viewId = () => (who === 'other' && partner()) || uid();
   const stepsOf = (u, r) => steps.filter(s => s.owner === u && s.routine === r).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const daysOf = s => s.days && s.days.length ? s.days : [0, 1, 2, 3, 4, 5, 6];
+  const activeToday = s => daysOf(s).includes(new Date().getDay());
+  const daysLabel = s => daysOf(s).length === 7 ? '' : SHOW.filter(d => daysOf(s).includes(d)).map(d => DN[d]).join(', ');
+  const doneToday = s => logs.some(l => l.stepId === s.id);
   const stockOf = name => inv.find(i => i.name.toLowerCase() === String(name || '').trim().toLowerCase());
-  const doneToday = (u, r) => logs.some(l => l.owner === u && l.routine === r);
 
-  // Is the product in the inventory, and is it fine?
   function status(s) {
     const i = stockOf(s.product);
     if (!i) return 'none';
@@ -41,11 +44,13 @@ export function initSkincare(c) {
 
   // ----- form -----
   function stepForm(s) {
-    const v = s || {step: 'Cleanser', routine, freq: 'Every day'};
-    c.sheet(s ? 'Edit step' : 'New skincare step', `<label class="mu">Step</label><select id="k-s">${opt(TYPES, v.step)}</select><label class="mu">Product name</label><input id="k-p" value="${c.esc(v.product)}" placeholder="e.g. Gentle foaming cleanser"><label class="mu">Routine</label><select id="k-r">${opt(['Day', 'Night'], v.routine)}</select><label class="mu">How often</label><select id="k-f">${opt(FREQ, v.freq)}</select><label class="mu">Notes (optional)</label><input id="k-n" value="${c.esc(v.note)}" placeholder="e.g. wait 1 minute before the next step">${s ? '' : '<label class="mu">Add the product to Inventory?</label><select id="k-i"><option>Yes</option><option>No</option></select>'}`, () => {
-      const product = $('#k-p').value.trim();
+    const v = s || {step: 'Cleanser', routine, product: '', note: ''};
+    const on = s ? daysOf(s) : [0, 1, 2, 3, 4, 5, 6];
+    c.sheet(s ? 'Edit step' : 'New skincare step', `<label class="mu">Step</label><select id="k-s">${opt(TYPES, v.step)}</select><label class="mu">Product name</label><input id="k-p" value="${c.esc(v.product)}" placeholder="e.g. Gentle foaming cleanser"><label class="mu">Routine</label><select id="k-r">${opt(['Day', 'Night'], v.routine)}</select><label class="mu">Active days (tick the days you use it)</label><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 12px">${SHOW.map(d => `<label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" class="kd" value="${d}" ${on.includes(d) ? 'checked' : ''} style="width:auto;margin:0">${DN[d]}</label>`).join('')}</div><label class="mu">Notes (optional)</label><input id="k-n" value="${c.esc(v.note)}" placeholder="e.g. wait 1 minute before the next step">${s ? '' : '<label class="mu">Add the product to Inventory?</label><select id="k-i"><option>Yes</option><option>No</option></select>'}`, () => {
+      const product = $('#k-p').value.trim(), days = [...document.querySelectorAll('.sheet .kd:checked')].map(x => +x.value);
       if (!product) { c.toast('Please add the product name'); return false; }
-      const data = {step: $('#k-s').value, product, routine: $('#k-r').value, freq: $('#k-f').value, note: $('#k-n').value.trim(), updatedBy: uid(), updatedAt: serverTimestamp()};
+      if (!days.length) { c.toast('Please tick at least one day'); return false; }
+      const data = {step: $('#k-s').value, product, routine: $('#k-r').value, days, note: $('#k-n').value.trim(), updatedBy: uid(), updatedAt: serverTimestamp()};
       if (s) updateDoc(dref('skincare', s.id), data).catch(err);
       else {
         const order = Math.max(0, ...stepsOf(uid(), data.routine).map(x => x.order || 0)) + 1;
@@ -64,22 +69,23 @@ export function initSkincare(c) {
 
   // ----- screens -----
   function row(s, k, mine) {
-    const st = status(s);
+    const st = status(s), act = activeToday(s), done = doneToday(s);
     const tag = st === 'ok' ? '<span class="tag">✓ in stock</span>' : st === 'none' ? (mine ? `<button class="tag p" style="border:0" data-a="skinv" data-v="${s.id}">+ Inventory</button>` : '<span class="tag p">Not in inventory</span>') : (mine ? `<button class="tag" style="border:0;${RED}" data-a="sksl" data-v="${s.id}">${st === 'low' ? 'Low' : 'Expired'} · + Shopping</button>` : `<span class="tag" style="${RED}">${st === 'low' ? 'Low' : 'Expired'}</span>`);
-    return `<div class="row"><span class="ic">${k + 1}</span><div class="grow" ${mine ? `data-a="skedit" data-v="${s.id}"` : ''}><b>${c.esc(s.step)} · ${c.esc(s.product)}</b><span class="mu">${c.meta([s.freq !== 'Every day' && s.freq, s.note && c.esc(s.note)])}</span><br>${tag}</div>${mine ? `<span style="display:flex;flex-direction:column;gap:4px"><button class="qb" data-a="skup" data-v="${s.id}">↑</button><button class="qb" data-a="skdn" data-v="${s.id}">↓</button></span>` : ''}</div>`;
+    const lead = mine && act ? `<button class="chk ${done ? 'on' : ''}" data-a="skdone" data-v="${s.id}">${done ? '✓' : ''}</button>` : `<span class="ic" style="opacity:.5">${k + 1}</span>`;
+    return `<div class="row ${done ? 'done' : ''}">${lead}<div class="grow" ${mine ? `data-a="skedit" data-v="${s.id}"` : ''}><b>${c.esc(s.step)} · ${c.esc(s.product)}</b><span class="mu">${c.meta([daysLabel(s), !act && 'not today', s.note && c.esc(s.note)])}</span><br>${tag}</div>${mine ? `<span style="display:flex;flex-direction:column;gap:4px"><button class="qb" data-a="skup" data-v="${s.id}">↑</button><button class="qb" data-a="skdn" data-v="${s.id}">↓</button></span>` : ''}</div>`;
   }
   return {
     view() {
       const vid = viewId(), mine = vid === uid(), other = partner();
       const names = [c.nameOf(uid()), ...(other ? [c.nameOf(other)] : [])];
-      const L = stepsOf(vid, routine);
-      return `<h1>Skincare</h1>${c.pills(names, mine ? names[0] : names[1], 'skwho')}${c.pills(['Day', 'Night'], routine, 'skrt')}<div class="card"><div class="row" style="border:0;padding-top:0"><div class="grow"><h2 style="margin:0">${routine === 'Day' ? '☀️ Day routine' : '🌙 Night routine'}</h2><span class="mu">${L.length} step${L.length === 1 ? '' : 's'}</span></div>${mine && L.length ? `<button class="chk ${doneToday(vid, routine) ? 'on' : ''}" data-a="skdone" data-v="${routine}">${doneToday(vid, routine) ? '✓' : ''}</button><span class="mu">Done today</span>` : ''}</div>${L.map((s, k) => row(s, k, mine)).join('') || `<p class="mu">${mine ? 'No steps yet. Tap + Step to build your routine.' : 'No steps added yet.'}</p>`}</div><p class="mu">Products you add also go into <b>Restock → Inventory</b> (location: Skincare), so you get low-stock and expiry warnings.</p>`;
+      const L = stepsOf(vid, routine), todayN = L.filter(activeToday), doneN = todayN.filter(doneToday).length;
+      return `<h1>Skincare</h1>${c.pills(names, mine ? names[0] : names[1], 'skwho')}${c.pills(['Day', 'Night'], routine, 'skrt')}<div class="card"><h2 style="margin:0">${routine === 'Day' ? '☀️ Day routine' : '🌙 Night routine'}</h2><span class="mu">${L.length} step${L.length === 1 ? '' : 's'}${mine && todayN.length ? ` · ${doneN} of ${todayN.length} done today` : ''}</span>${L.map((s, k) => row(s, k, mine)).join('') || `<p class="mu">${mine ? 'No steps yet. Tap + Step to build your routine.' : 'No steps added yet.'}</p>`}</div><p class="mu">Tick each step as you do it. Products you add also go into <b>Restock → Inventory</b> (location: Skincare), so you get low-stock and expiry warnings.</p>`;
     },
     fab: () => viewId() === uid() ? '<button class="btn fab" data-a="sknew">+ Step</button>' : '',
     homeCard() {
-      const R = ['Day', 'Night'].filter(r => stepsOf(uid(), r).length);
-      if (!R.length) return '';
-      return `<div class="card"><h2>Skincare today</h2>${R.map(r => `<div class="row"><button class="chk ${doneToday(uid(), r) ? 'on' : ''}" data-a="skdone" data-v="${r}">${doneToday(uid(), r) ? '✓' : ''}</button><div class="grow" data-a="sub" data-v="skincare"><b>${r === 'Day' ? '☀️ Day routine' : '🌙 Night routine'}</b><span class="mu">${stepsOf(uid(), r).length} steps</span></div></div>`).join('')}</div>`;
+      const sec = r => { const L = stepsOf(uid(), r).filter(activeToday); return L.length ? `<p class="mu" style="margin:8px 0 0"><b>${r === 'Day' ? '☀️ Day' : '🌙 Night'}</b></p>` + L.map(s => `<div class="row ${doneToday(s) ? 'done' : ''}"><button class="chk ${doneToday(s) ? 'on' : ''}" data-a="skdone" data-v="${s.id}">${doneToday(s) ? '✓' : ''}</button><div class="grow" data-a="sub" data-v="skincare"><b>${c.esc(s.step)}</b><span class="mu">${c.esc(s.product)}</span></div></div>`).join('') : ''; };
+      const out = sec('Day') + sec('Night');
+      return out ? `<div class="card"><h2>Skincare today</h2>${out}</div>` : '';
     },
     search(q) {
       const h = s => String(s || '').toLowerCase().includes(q);
@@ -90,7 +96,7 @@ export function initSkincare(c) {
       f(col('skincare'), x => { steps = x; });
       f(col('inventory'), x => { inv = x; });
       f(col('shopping'), x => { shop = x; });
-      f(query(col('skincareLog'), where('date', '==', today())), x => { logs = x; });
+      f(query(col('skincareLog'), where('date', '==', today())), x => { logs = x.filter(l => l.owner === uid()); });
     },
     reset() { steps = []; inv = []; shop = []; logs = []; who = ''; },
     actions: {
@@ -102,10 +108,10 @@ export function initSkincare(c) {
       skdn: id => move(id, 1),
       skinv: id => { const s = steps.find(x => x.id === id); if (s) { addToInventory(s.product); c.toast('Added to your inventory ✓'); } },
       sksl: id => { const s = steps.find(x => x.id === id); if (s) addToShopping(s.product); },
-      skdone: r => {
-        const id = `${uid()}_${today()}_${r}`;
-        if (doneToday(uid(), r)) deleteDoc(dref('skincareLog', id)).catch(err);
-        else setDoc(dref('skincareLog', id), {owner: uid(), date: today(), routine: r, at: serverTimestamp()}).catch(err);
+      skdone: id => {
+        const lid = `${uid()}_${today()}_${id}`;
+        if (logs.some(l => l.stepId === id)) deleteDoc(dref('skincareLog', lid)).catch(err);
+        else setDoc(dref('skincareLog', lid), {owner: uid(), date: today(), stepId: id, at: serverTimestamp()}).catch(err);
       }
     }
   };
