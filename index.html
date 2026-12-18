@@ -18,6 +18,19 @@
 <body>
 <div id="app"></div>
 <div id="ov"></div>
-<script type="module" src="app.js"></script>
+<script type="module">
+// Before starting, check that every file exists. If one is missing, say which instead of a blank screen.
+const need = ['app.js', 'money.js', 'restock.js', 'calendar.js', 'pets.js', 'profiles.js', 'recipes.js', 'extras.js', 'memories.js', 'backup.js', 'notify.js', 'skincare.js', 'medicine.js', 'vehicles.js', 'style.css', 'sw.js'];
+const show = (title, lines) => {
+  document.getElementById('app').innerHTML = '<div style="font-family:system-ui,sans-serif;padding:28px;max-width:420px;margin:0 auto;line-height:1.5"><h2 style="margin-top:0">' + title + '</h2>' + lines + '<p><button onclick="location.reload()" style="font:700 15px system-ui;border:0;border-radius:99px;background:#1c2e52;color:#fff;padding:12px 20px">Try again</button></p></div>';
+};
+const missing = [];
+await Promise.all(need.map(f => fetch(f, {cache: 'no-store'}).then(r => { if (!r.ok) missing.push(f); }).catch(() => missing.push(f))));
+if (missing.length) {
+  show('Rumah Kita could not start', '<p>These files are missing on GitHub:</p><p><b>' + missing.join(', ') + '</b></p><p>Upload them to the rumah-kita repository (the names must match exactly, with no “(1)”), wait 2 minutes, then tap Try again.</p>');
+} else {
+  import('./app.js').catch(e => show('Rumah Kita hit a problem', '<p>The files are all there, but the app stopped while starting.</p><p style="color:#5b7191;font-size:13px">' + String(e && e.message || e).replace(/[<>&]/g, '') + '</p><p>Please send me this message.</p>'));
+}
+</script>
 </body>
 </html>

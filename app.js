@@ -28,7 +28,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
-const VERSION = "2.0";
+const VERSION = "2.1";
 
 // Light / Dark / Auto (remembered on this phone only)
 let theme = 'auto';
@@ -147,7 +147,7 @@ const M = initMoney({db, user: () => user, people: () => people, hh: () => hh, h
 const C = initCalendar({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const BK = initBackup({db, user: () => user, hh: () => hh, hhRef: hh_, toast, sheet, ymd});
 const NF = initNotify({db, app, hh: () => hh, hhRef: hh_, sheet, user: () => user, people: () => people, esc, meta, pills, redraw: () => draw(), summary: () => summaryData()});
-const MD = initMedicine({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
+const MD = initMedicine({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const VH = initVehicles({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const SK = initSkincare({db, user: () => user, people: () => people, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
 const MM = initMemories({db, user: () => user, esc, meta, pills, sheet, toast, ymd, nameOf, redraw: () => draw()});
@@ -204,12 +204,14 @@ function completedCard() {
   const wk = Date.now() / 1000 - 7 * 86400, ids = Object.keys(people).sort();
   return `<div class="card"><h2>Completed this week</h2><div class="row" style="border:0">${ids.map(u => `${av(u)}<b>${esc(nameOf(u))} · ${tasks.filter(x => x.done && x.doneBy === u && x.doneAt && x.doneAt.seconds > wk).length}</b>`).join('<span style="flex:1"></span>')}</div></div>`;
 }
+const safe = f => { try { return f(); } catch (e) { console.error(e); return ''; } };
+
 function home() {
   const t = ymd(new Date());
   const td = tasks.filter(x => !x.done && !x.archived && x.due && x.due <= t).sort(byDue);
   const waves = nudges.map(n => `<div class="card" style="display:flex;align-items:center;gap:10px"><span style="font-size:24px">👋</span><div class="grow"><b>${esc(nameOf(n.from))} waved at you</b><br><span class="mu">${esc(n.title || '')}</span></div><button class="btn g" data-a="nseen" data-v="${n.id}">OK</button></div>`).join('');
   const quick = `<div class="pills"><button class="pill" data-a="new">+ Task</button><button class="pill" data-a="newexp">+ Expense</button><button class="pill" data-a="newshop">+ Shopping</button><button class="pill" data-a="newev">+ Event</button><button class="pill" data-a="qlog">🐾 Pet log</button><button class="pill" data-a="sub" data-v="profiles">🫶 Profiles</button></div>`;
-  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1><button class="sb" data-a="search">🔍 Search everything</button>${waves}${hero()}${quick}${M.homeCards()}${SK.homeCard()}${MD.homeCard()}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${comingUp()}${completedCard()}`;
+  return `<div class="mu">${new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'})}</div><h1>Hello, ${esc(nameOf(user.uid))} 🌤️</h1><button class="sb" data-a="search">🔍 Search everything</button>${waves}${hero()}${quick}${safe(() => M.homeCards())}${safe(() => SK.homeCard())}${safe(() => MD.homeCard())}<div class="card"><h2>Today</h2>${td.map(taskRow).join('') || '<p class="mu">Nothing due. Enjoy your day 🌿</p>'}</div>${safe(comingUp)}${safe(completedCard)}`;
 }
 
 const filterRows = () => pills(['All', 'Mine', 'Partner', 'Priority', 'Archived'], filt, 'flt') + pills(['All categories', ...TCATS], tcat, 'tcat') + pills(['Any date', 'Today', 'This week'], tdate, 'tdate');
@@ -234,8 +236,10 @@ function moreView() {
 function draw() {
   if (!user) return;
   const subs = {bills: () => M.billsView(), money: () => M.moneyView(), pets: () => PT.view(), profiles: () => PR.view(), recipes: () => RC.view(), memories: () => MM.view(), skincare: () => SK.view(), medicine: () => MD.view(), vehicles: () => VH.view(), backup: () => BK.view(), summary: () => NF.summaryView(), notify: () => NF.settingsView(), ...X.views};
-  const v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => R.view(), calendar: () => C.view(), more: moreView}[tab]();
-  const fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : sub === 'memories' ? MM.fab() : sub === 'skincare' ? SK.fab() : sub === 'medicine' ? MD.fab() : sub === 'vehicles' ? VH.fab() : sub && X.views[sub] ? X.fab(sub) : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : '';
+  let v;
+  try { v = sub ? '<button class="pill" data-a="sub" data-v="">← More</button>' + subs[sub]() : {home, tasks: tasksView, restock: () => R.view(), calendar: () => C.view(), more: moreView}[tab](); } catch (e) { console.error(e); v = '<div class="card"><h2>Something went wrong on this page</h2><p class="mu">' + esc(String(e.message || e)) + '</p></div>'; }
+  let fab = '';
+  try { fab = sub === 'bills' ? '<button class="btn fab" data-a="newbill">+ Bill</button>' : sub === 'money' ? '<button class="btn fab" data-a="newexp">+ Expense</button>' : sub === 'pets' ? PT.fab() : sub === 'profiles' ? PR.fab() : sub === 'recipes' ? RC.fab() : sub === 'memories' ? MM.fab() : sub === 'skincare' ? SK.fab() : sub === 'medicine' ? MD.fab() : sub === 'vehicles' ? VH.fab() : sub && X.views[sub] ? X.fab(sub) : !sub && tab === 'tasks' ? '<button class="btn fab" data-a="new">+ New task</button>' : !sub && tab === 'restock' ? R.fab() : !sub && tab === 'calendar' ? C.fab() : ''; } catch (e) { console.error(e); }
   const nav = ['home', 'tasks', 'restock', 'calendar', 'more'].map(k => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}"><svg class="i" viewBox="0 0 24 24">${IC[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
   $('#app').innerHTML = `<div class="wrap">${v}</div>${fab}<nav>${nav}</nav>`;
 }
