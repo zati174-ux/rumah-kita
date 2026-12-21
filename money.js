@@ -33,7 +33,7 @@ function shrinkPhoto(file) {
 }
 
 export function initMoney(c) {
-  let bills = [], exps = [], bm = ym(new Date()), mp = 'Month', mk = ym(new Date()), bcat = 'All';
+  let bills = [], exps = [], income = [], mview = 'Combined', bm = ym(new Date()), mp = 'Month', mk = ym(new Date()), bcat = 'All';
   const col = n => collection(c.db, 'household', 'main', n);
   const dref = (n, id) => doc(c.db, 'household', 'main', n, id);
   const err = e => console.error(e);
@@ -92,21 +92,40 @@ export function initMoney(c) {
 
   // ----- Money -----
   function moneyView() {
-    const yr = mp === 'Year', p = yr ? mk.slice(0, 4) : mk;
-    const E = exps.filter(e => (e.date || '').startsWith(p)), tot = sum(E);
-    const by = f => sum(E.filter(f)), b = c.hh().budget || 0, bud = yr ? b * 12 : b;
+    const yr = mp === 'Year', p = yr ? mk.slice(0, 4) : mk, two = ids();
+    const person = mview === 'Combined' ? '' : (two.find(u => c.nameOf(u) === mview) || '');
+    const E = exps.filter(e => (e.date || '').startsWith(p) && (!person || e.paidBy === person)), tot = sum(E);
+    const I = income.filter(i => (i.month || '').startsWith(p) && (!person || i.person === person)), inc = sum(I);
+    const by = f => sum(E.filter(f)), b = c.hh().budget || 0, bud = yr ? b * 12 : b, left = inc - tot;
     let acc = 0;
     const seg = CATS.map((k, i) => { const v = tot ? by(e => e.category === k) / tot * 100 : 0, s = `${COL[i]} ${acc}% ${acc + v}%`; acc += v; return s; }).join(',');
     const legend = CATS.map((k, i) => by(e => e.category === k) ? `<span class="mu" style="white-space:nowrap"><span style="color:${COL[i]}">●</span>&nbsp;${k}&nbsp;${rm(by(e => e.category === k))}</span> ` : '').join('');
-    const people = ids().map(u => { const v = by(e => e.paidBy === u); return `<div class="row"><b style="width:64px">${c.esc(c.nameOf(u))}</b><div class="grow"><div class="bar"><i style="width:${tot ? v / tot * 100 : 0}%"></i></div></div><b>${rm(v)}</b></div>`; }).join('');
-    const list = E.slice().sort((a, b) => a.date < b.date ? 1 : -1).map(e => `<div class="row"><span class="ic">${e.billId ? '🔗' : ICO[e.category] || '✨'}</span><div class="grow" data-a="ee" data-v="${e.id}"><b>${c.esc(e.description || e.category)}</b><span class="mu">${c.meta([c.nameOf(e.paidBy) + ' paid', e.shared ? 'Shared' : 'Personal', e.category, e.date.slice(5), e.receipt && '🧾'])}</span></div><b>${rm(e.amount)}</b></div>`).join('');
-    const two = ids(), shared = E.filter(e => e.shared), st = sum(shared);
+    const good = n => n >= 0 ? 'var(--te)' : '#d9534f', neg = n => (n < 0 ? '− ' : '') + rm(Math.abs(n));
+    // money flow: income minus what was spent
+    const flow = `<div class="card"><h2>Money flow${person ? ' · ' + c.esc(mview) : ''}</h2><div class="row"><span class="grow">💰 Income</span><b style="color:var(--te)">${rm(inc)}</b></div><div class="row"><span class="grow">💸 Spent</span><b>− ${rm(tot)}</b></div><div class="row"><span class="grow"><b>Left</b></span><b style="color:${good(left)}">${neg(left)}</b></div>${inc ? `<div class="bar"><i style="width:${Math.min(100, tot / inc * 100)}%"></i></div><span class="mu">${Math.round(tot / inc * 100)}% of income spent</span>` : '<span class="mu">Add income to see your money flow.</span>'}<br><button class="btn" style="margin-top:10px" data-a="newinc">+ Income</button></div>`;
+    const each = !person && two.length ? `<div class="card"><h2>Each of you</h2>${two.map(u => { const i2 = sum(income.filter(x => (x.month || '').startsWith(p) && x.person === u)), s2 = sum(exps.filter(e => (e.date || '').startsWith(p) && e.paidBy === u)), l2 = i2 - s2; return `<div class="row"><div class="grow"><b>${c.esc(c.nameOf(u))}</b><span class="mu">Income ${rm(i2)} · Spent ${rm(s2)}</span></div><b style="color:${good(l2)}">${neg(l2)} left</b></div>`; }).join('')}</div>` : '';
+    const incList = `<div class="card"><h2>Income</h2>${I.slice().sort((a, b) => a.month < b.month ? 1 : -1).map(i => `<div class="row"><span class="ic">💰</span><div class="grow" data-a="ei" data-v="${i.id}"><b>${c.esc(i.source || 'Income')}</b><span class="mu">${c.meta([lbl(i.month), c.nameOf(i.person), i.note && c.esc(i.note)])}</span></div><b style="color:var(--te)">${rm(i.amount)}</b></div>`).join('') || '<p class="mu">No income in this period. Tap + Income.</p>'}</div>`;
+    const budget = `<div class="card"><b>Budget</b>${bud ? `<div class="bar"><i style="width:${Math.min(100, tot / bud * 100)}%"></i></div><span class="mu">${rm(tot)} of ${rm(bud)} · ${tot > bud ? 'over budget' : rm(bud - tot) + ' left'}</span>` : '<p class="mu">No budget set yet.</p>'}<br><button class="btn" style="margin-top:10px" data-a="bud">${b ? 'Change' : 'Set'} monthly budget</button></div>`;
+    const byPerson = `<div class="card"><h2>Spending by person</h2>${two.map(u => { const v = by(e => e.paidBy === u); return `<div class="row"><b style="width:64px">${c.esc(c.nameOf(u))}</b><div class="grow"><div class="bar"><i style="width:${tot ? v / tot * 100 : 0}%"></i></div></div><b>${rm(v)}</b></div>`; }).join('')}<span class="mu">Shared ${rm(by(e => e.shared))} · Personal ${rm(by(e => !e.shared))}</span></div>`;
+    const shared = E.filter(e => e.shared), st = sum(shared);
     let bal = '';
     if (two.length === 2 && st > 0) {
       const diff = sum(shared.filter(e => e.paidBy === two[0])) - st / 2;
-      bal = Math.abs(diff) < 0.5 ? 'All even ✓' : `${c.esc(c.nameOf(diff > 0 ? two[1] : two[0]))} owes ${c.esc(c.nameOf(diff > 0 ? two[0] : two[1]))} ${rm(Math.abs(diff))}`;
+      bal = `<div class="card"><h2>Shared expenses</h2><b>${Math.abs(diff) < 0.5 ? 'All even ✓' : `${c.esc(c.nameOf(diff > 0 ? two[1] : two[0]))} owes ${c.esc(c.nameOf(diff > 0 ? two[0] : two[1]))} ${rm(Math.abs(diff))}`}</b><br><span class="mu">Shared spending of ${rm(st)} split equally between you, for this period.</span></div>`;
     }
-    return `<h1>Money</h1>${c.pills(['Month', 'Year'], mp, 'mp')}${nav('mn', lbl(p))}<div class="card" style="text-align:center"><div class="donut" style="background:conic-gradient(${tot ? seg : '#b6c2d9 0 100%'})"><div>${rm(tot)}</div></div>${legend}</div><div class="card"><b>Budget</b>${bud ? `<div class="bar"><i style="width:${Math.min(100, tot / bud * 100)}%"></i></div><span class="mu">${rm(tot)} of ${rm(bud)} · ${tot > bud ? 'over budget' : rm(bud - tot) + ' left'}</span>` : '<p class="mu">No budget set yet.</p>'}<br><button class="btn" style="margin-top:10px" data-a="bud">${b ? 'Change' : 'Set'} monthly budget</button></div><div class="card"><h2>Spending by person</h2>${people}<span class="mu">Shared ${rm(by(e => e.shared))} · Personal ${rm(by(e => !e.shared))}</span></div>${bal ? `<div class="card"><h2>Shared expenses</h2><b>${bal}</b><br><span class="mu">Shared spending of ${rm(st)} split equally between you, for this period.</span></div>` : ''}<div class="card"><h2>Expenses</h2>${list || '<p class="mu">No expenses in this period.</p>'}<button class="btn g" data-a="csv">⬇ Export all as CSV</button></div>`;
+    const list = E.slice().sort((a, b) => a.date < b.date ? 1 : -1).map(e => `<div class="row"><span class="ic">${e.billId ? '🔗' : ICO[e.category] || '✨'}</span><div class="grow" data-a="ee" data-v="${e.id}"><b>${c.esc(e.description || e.category)}</b><span class="mu">${c.meta([c.nameOf(e.paidBy) + ' paid', e.shared ? 'Shared' : 'Personal', e.category, e.date.slice(5), e.receipt && '🧾'])}</span></div><b>${rm(e.amount)}</b></div>`).join('');
+    return `<h1>Money</h1>${c.pills(['Combined', ...two.map(u => c.nameOf(u))], mview, 'mview')}${c.pills(['Month', 'Year'], mp, 'mp')}${nav('mn', lbl(p))}${flow}${each}<div class="card" style="text-align:center"><div class="donut" style="background:conic-gradient(${tot ? seg : '#b6c2d9 0 100%'})"><div>${rm(tot)}</div></div>${legend}</div>${person ? '' : budget + byPerson + bal}${incList}<div class="card"><h2>Expenses</h2>${person ? `<p class="mu" style="margin-top:0">What ${c.esc(mview)} paid.</p>` : ''}${list || '<p class="mu">No expenses in this period.</p>'}<button class="btn g" data-a="csv">⬇ Export all as CSV</button></div>`;
+  }
+
+  function incSheet(i) {
+    const two = ids(), def = i ? i.person : (two.find(u => c.nameOf(u) === mview) || c.user().uid);
+    c.sheet(i ? 'Edit income' : 'Add income', `<label class="mu">Amount (RM)</label><input id="n-a" type="number" inputmode="decimal" value="${i ? i.amount : ''}"><label class="mu">For which month</label><input id="n-m" type="month" value="${c.esc(i ? i.month : (mp === 'Year' ? ym(new Date()) : mk))}"><label class="mu">Who earned it</label><select id="n-p">${two.map(u => `<option ${u === def ? 'selected' : ''}>${c.esc(c.nameOf(u))}</option>`).join('')}</select><label class="mu">Source</label><select id="n-s">${['Salary', 'Bonus', 'Allowance', 'Business', 'Gift', 'Other'].map(x => `<option ${(i && i.source) === x ? 'selected' : ''}>${x}</option>`).join('')}</select><label class="mu">Note</label><input id="n-n" value="${c.esc(i && i.note)}">${i ? '' : '<label class="mu">Also add the same amount for the next … months (0 = just this month)</label><input id="n-r" type="number" inputmode="numeric" value="0">'}`, () => {
+      const amount = parseFloat($('#n-a').value), month = $('#n-m').value;
+      if (!(amount > 0) || !/^\d{4}-\d{2}$/.test(month)) { c.toast('Please add an amount and a month'); return false; }
+      const base = {amount, person: two.find(u => c.nameOf(u) === $('#n-p').value) || c.user().uid, source: $('#n-s').value, note: $('#n-n').value.trim()};
+      if (i) updateDoc(dref('income', i.id), {...base, month, updatedAt: serverTimestamp()}).catch(err);
+      else for (let k = 0; k <= Math.min(11, parseInt($('#n-r').value) || 0); k++) addDoc(col('income'), {...base, month: shift(month, k), createdBy: c.user().uid, createdAt: serverTimestamp()}).catch(err);
+    }, i && (() => deleteDoc(dref('income', i.id)).catch(err)));
   }
 
   function showReceipt(id) {
@@ -161,7 +180,7 @@ export function initMoney(c) {
 
   function csv() {
     const q = s => '"' + String(s ?? '').replace(/"/g, '""') + '"';
-    const rows = [['Date', 'Amount', 'Category', 'Paid by', 'Shared or personal', 'Description'], ...exps.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(e => [e.date, e.amount, e.category, c.nameOf(e.paidBy), e.shared ? 'Shared' : 'Personal', e.description])];
+    const rows = [['Date', 'Amount', 'Category', 'Paid by', 'Shared or personal', 'Description'], ...exps.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(e => [e.date, e.amount, e.category, c.nameOf(e.paidBy), e.shared ? 'Shared' : 'Personal', e.description]), ...income.map(i => [i.month, i.amount, 'Income: ' + (i.source || ''), c.nameOf(i.person), '', i.note])];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\n')], {type: 'text/csv'}));
     a.download = 'rumah-kita-expenses.csv';
@@ -187,8 +206,9 @@ export function initMoney(c) {
       const f = (n, set) => u.push(onSnapshot(col(n), s => { set(s.docs.map(d => ({id: d.id, ...d.data()}))); c.redraw(); }, err));
       f('bills', x => { bills = x; });
       f('expenses', x => { exps = x; });
+      f('income', x => { income = x; });
     },
-    reset() { bills = []; exps = []; },
+    reset() { bills = []; exps = []; income = []; mview = 'Combined'; },
     actions: {
       bm: v => { bm = shift(bm, +v); c.redraw(); },
       bcat: v => { bcat = v; c.redraw(); },
@@ -199,6 +219,9 @@ export function initMoney(c) {
       mn: v => { mk = mp === 'Year' ? (+mk.slice(0, 4) + +v) + mk.slice(4) : shift(mk, +v); c.redraw(); },
       bud: budSheet,
       newexp: () => expSheet(),
+      newinc: () => incSheet(),
+      ei: id => incSheet(income.find(x => x.id === id)),
+      mview: v => { mview = v; c.redraw(); },
       ee: id => { const e = exps.find(x => x.id === id); if (!e) return; if (e.billId) c.toast('This comes from a bill. Change it in Bills.'); else expSheet(e); },
       csv
     }

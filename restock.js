@@ -2,10 +2,10 @@
 import {collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayUnion} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const UNITS = ['pcs', 'g', 'kg', 'ml', 'L', 'pack', 'bottle', 'box', 'can'];
-const SCATS = ['Kitchen', 'Household', 'Pets', 'Skincare', 'Other'];
-const LOCS = ['Fridge', 'Freezer', 'Pantry', 'Kitchen', 'Household', 'Pet supplies', 'Skincare'];
-const LOC_OF = {Kitchen: 'Pantry', Household: 'Household', Pets: 'Pet supplies', Skincare: 'Skincare', Other: 'Kitchen'};
-const ICO = {Fridge: '🧊', Freezer: '❄️', Pantry: '🥫', Kitchen: '🍳', Household: '🧴', 'Pet supplies': '🐾', Skincare: '✨'};
+const SCATS = ['Kitchen', 'Household', 'Pets', 'Skincare', 'Hair care', 'Body care', 'Other'];
+const LOCS = ['Fridge', 'Freezer', 'Pantry', 'Kitchen', 'Household', 'Pet supplies', 'Skincare', 'Hair care', 'Body care'];
+const LOC_OF = {Kitchen: 'Pantry', Household: 'Household', Pets: 'Pet supplies', Skincare: 'Skincare', 'Hair care': 'Hair care', 'Body care': 'Body care', Other: 'Kitchen'};
+const ICO = {Fridge: '🧊', Freezer: '❄️', Pantry: '🥫', Kitchen: '🍳', Household: '🧴', 'Pet supplies': '🐾', Skincare: '✨', 'Hair care': '💇', 'Body care': '🛁'};
 const QUICK = [['Rice', 'Kitchen', 1, 'kg'], ['Eggs', 'Kitchen', 10, 'pcs'], ['Milk', 'Kitchen', 1, 'L'], ['Cooking oil', 'Kitchen', 1, 'bottle'], ['Pet food', 'Pets', 1, 'pack'], ['Cat litter', 'Pets', 1, 'pack'], ['Cleaning supplies', 'Household', 1, 'bottle'], ['Diapers & wipes', 'Household', 1, 'pack']];
 const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const $ = s => document.querySelector(s);

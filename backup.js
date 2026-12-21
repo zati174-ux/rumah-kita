@@ -1,7 +1,7 @@
 // backup.js - Export and restore everything (added in version 1.5)
 import {collection, doc, getDocs, getDoc, setDoc, writeBatch} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
-const COLS = ['tasks', 'bills', 'expenses', 'shopping', 'inventory', 'events', 'pets', 'petRecords', 'recipes', 'meals', 'mealSkips', 'wishes', 'goals', 'contributions', 'notes', 'homeItems', 'memories', 'memoryPhotos', 'nudges'];
+const COLS = ['tasks', 'bills', 'expenses', 'shopping', 'inventory', 'events', 'pets', 'petRecords', 'recipes', 'meals', 'mealSkips', 'wishes', 'goals', 'contributions', 'notes', 'homeItems', 'memories', 'memoryPhotos', 'nudges', 'income', 'receipts', 'usual', 'vehicles', 'vehicleRecords', 'skincare', 'skincareLog'];
 const $ = s => document.querySelector(s);
 
 export function initBackup(c) {
