@@ -12,6 +12,15 @@ const rm = n => 'RM ' + (+n || 0).toLocaleString('en-US', {maximumFractionDigits
 const ym = d => d.getFullYear() + '-' + pad(d.getMonth() + 1);
 const shift = (k, n) => { const [y, m] = k.split('-').map(Number); return ym(new Date(y, m - 1 + n, 1)); };
 const lbl = k => k.length === 4 ? k : MN[+k.slice(5) - 1] + ' ' + k.slice(0, 4);
+// Reads amounts the way people type them: 5000, 5,000, 5.000,50 or 1 234.50
+function num(v) {
+  let t = String(v || '').replace(/[^\d.,]/g, '');
+  const lc = t.lastIndexOf(','), ld = t.lastIndexOf('.');
+  if (lc > -1 && ld > -1) { const dec = lc > ld ? ',' : '.'; t = t.split(dec === ',' ? '.' : ',').join('').replace(dec, '.'); }
+  else if (lc > -1) t = (t.match(/,/g).length > 1 || /,\d{3}$/.test(t)) ? t.replace(/,/g, '') : t.replace(',', '.');
+  else if (ld > -1 && t.match(/\./g).length > 1) t = t.replace(/\./g, '');
+  return parseFloat(t) || 0;
+}
 const sum = a => a.reduce((s, b) => s + (+b.amount || 0), 0);
 
 const BCATS = ['Loan', 'Utility', 'Rent / Mortgage', 'Insurance', 'Subscription', 'Phone & Internet', 'Education', 'Credit card', 'Other'];
@@ -81,8 +90,8 @@ export function initMoney(c) {
   }
 
   function billSheet(b) {
-    c.sheet(b ? 'Edit bill' : 'New bill', `<label class="mu">Bill name</label><input id="b-n" value="${c.esc(b && b.name)}"><label class="mu">Amount (RM)</label><input id="b-a" type="number" inputmode="decimal" value="${b ? b.amount : ''}"><label class="mu">Due date (first or next)</label><input id="b-d" type="date" value="${c.esc(b ? b.due : c.ymd(new Date()))}"><label class="mu">What it is for</label><select id="b-k">${BCATS.map(k => `<option ${(b && b.category) === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Who pays</label><select id="b-p">${opts(b && b.payer)}</select><label class="mu">Repeats</label><select id="b-r">${Object.keys(REP).map(r => `<option ${b && b.repeat === r ? 'selected' : ''}>${r}</option>`).join('')}</select><label class="mu">Notes</label><input id="b-t" value="${c.esc(b && b.note)}">`, () => {
-      const name = $('#b-n').value.trim(), amount = parseFloat($('#b-a').value), due = $('#b-d').value;
+    c.sheet(b ? 'Edit bill' : 'New bill', `<label class="mu">Bill name</label><input id="b-n" value="${c.esc(b && b.name)}"><label class="mu">Amount (RM)</label><input id="b-a" type="text" inputmode="decimal" value="${b ? b.amount : ''}"><label class="mu">Due date (first or next)</label><input id="b-d" type="date" value="${c.esc(b ? b.due : c.ymd(new Date()))}"><label class="mu">What it is for</label><select id="b-k">${BCATS.map(k => `<option ${(b && b.category) === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Who pays</label><select id="b-p">${opts(b && b.payer)}</select><label class="mu">Repeats</label><select id="b-r">${Object.keys(REP).map(r => `<option ${b && b.repeat === r ? 'selected' : ''}>${r}</option>`).join('')}</select><label class="mu">Notes</label><input id="b-t" value="${c.esc(b && b.note)}">`, () => {
+      const name = $('#b-n').value.trim(), amount = num($('#b-a').value), due = $('#b-d').value;
       if (!name || !(amount >= 0) || !due) { c.toast('Please add a name, amount and date'); return false; }
       const data = {name, amount, due, category: $('#b-k').value, payer: $('#b-p').value, repeat: $('#b-r').value, note: $('#b-t').value.trim(), updatedBy: c.user().uid, updatedAt: serverTimestamp()};
       if (b) updateDoc(dref('bills', b.id), data).catch(err);
@@ -94,16 +103,23 @@ export function initMoney(c) {
   function moneyView() {
     const yr = mp === 'Year', p = yr ? mk.slice(0, 4) : mk, two = ids();
     const person = mview === 'Combined' ? '' : (two.find(u => c.nameOf(u) === mview) || '');
+    // Carried over = all income minus all spending from the first month with income up to the month before this one
+    const startKey = yr ? p + '-01' : p;
+    const carryFor = u => {
+      const I2 = income.filter(i => !u || i.person === u), first = I2.reduce((m, i) => !m || i.month < m ? i.month : m, '');
+      if (!first || first >= startKey) return 0;
+      return sum(I2.filter(i => i.month >= first && i.month < startKey)) - sum(exps.filter(e => (!u || e.paidBy === u) && e.date.slice(0, 7) >= first && e.date.slice(0, 7) < startKey));
+    };
     const E = exps.filter(e => (e.date || '').startsWith(p) && (!person || e.paidBy === person)), tot = sum(E);
     const I = income.filter(i => (i.month || '').startsWith(p) && (!person || i.person === person)), inc = sum(I);
-    const by = f => sum(E.filter(f)), b = c.hh().budget || 0, bud = yr ? b * 12 : b, left = inc - tot;
+    const by = f => sum(E.filter(f)), b = c.hh().budget || 0, bud = yr ? b * 12 : b, carry = carryFor(person), left = carry + inc - tot;
     let acc = 0;
     const seg = CATS.map((k, i) => { const v = tot ? by(e => e.category === k) / tot * 100 : 0, s = `${COL[i]} ${acc}% ${acc + v}%`; acc += v; return s; }).join(',');
     const legend = CATS.map((k, i) => by(e => e.category === k) ? `<span class="mu" style="white-space:nowrap"><span style="color:${COL[i]}">●</span>&nbsp;${k}&nbsp;${rm(by(e => e.category === k))}</span> ` : '').join('');
     const good = n => n >= 0 ? 'var(--te)' : '#d9534f', neg = n => (n < 0 ? '− ' : '') + rm(Math.abs(n));
     // money flow: income minus what was spent
-    const flow = `<div class="card"><h2>Money flow${person ? ' · ' + c.esc(mview) : ''}</h2><div class="row"><span class="grow">💰 Income</span><b style="color:var(--te)">${rm(inc)}</b></div><div class="row"><span class="grow">💸 Spent</span><b>− ${rm(tot)}</b></div><div class="row"><span class="grow"><b>Left</b></span><b style="color:${good(left)}">${neg(left)}</b></div>${inc ? `<div class="bar"><i style="width:${Math.min(100, tot / inc * 100)}%"></i></div><span class="mu">${Math.round(tot / inc * 100)}% of income spent</span>` : '<span class="mu">Add income to see your money flow.</span>'}<br><button class="btn" style="margin-top:10px" data-a="newinc">+ Income</button></div>`;
-    const each = !person && two.length ? `<div class="card"><h2>Each of you</h2>${two.map(u => { const i2 = sum(income.filter(x => (x.month || '').startsWith(p) && x.person === u)), s2 = sum(exps.filter(e => (e.date || '').startsWith(p) && e.paidBy === u)), l2 = i2 - s2; return `<div class="row"><div class="grow"><b>${c.esc(c.nameOf(u))}</b><span class="mu">Income ${rm(i2)} · Spent ${rm(s2)}</span></div><b style="color:${good(l2)}">${neg(l2)} left</b></div>`; }).join('')}</div>` : '';
+    const flow = `<div class="card"><h2>Money flow${person ? ' · ' + c.esc(mview) : ''}</h2>${carry ? `<div class="row"><span class="grow">↪️ Carried over from ${yr ? 'before this year' : 'last month'}</span><b style="color:${good(carry)}">${neg(carry)}</b></div>` : ''}<div class="row"><span class="grow">💰 Income</span><b style="color:var(--te)">${rm(inc)}</b></div><div class="row"><span class="grow">💸 Spent</span><b>− ${rm(tot)}</b></div><div class="row"><span class="grow"><b>Left</b></span><b style="color:${good(left)}">${neg(left)}</b></div>${carry + inc > 0 ? `<div class="bar"><i style="width:${Math.min(100, tot / (carry + inc) * 100)}%"></i></div><span class="mu">${Math.round(tot / (carry + inc) * 100)}% of the money you had has been spent</span>` : '<span class="mu">Add income to see your money flow.</span>'}<br><button class="btn" style="margin-top:10px" data-a="newinc">+ Income</button></div>`;
+    const each = !person && two.length ? `<div class="card"><h2>Each of you</h2>${two.map(u => { const i2 = sum(income.filter(x => (x.month || '').startsWith(p) && x.person === u)), s2 = sum(exps.filter(e => (e.date || '').startsWith(p) && e.paidBy === u)), cv = carryFor(u), l2 = cv + i2 - s2; return `<div class="row"><div class="grow"><b>${c.esc(c.nameOf(u))}</b><span class="mu">${cv ? 'Carried over ' + neg(cv) + ' · ' : ''}Income ${rm(i2)} · Spent ${rm(s2)}</span></div><b style="color:${good(l2)}">${neg(l2)} left</b></div>`; }).join('')}</div>` : '';
     const incList = `<div class="card"><h2>Income</h2>${I.slice().sort((a, b) => a.month < b.month ? 1 : -1).map(i => `<div class="row"><span class="ic">💰</span><div class="grow" data-a="ei" data-v="${i.id}"><b>${c.esc(i.source || 'Income')}</b><span class="mu">${c.meta([lbl(i.month), c.nameOf(i.person), i.note && c.esc(i.note)])}</span></div><b style="color:var(--te)">${rm(i.amount)}</b></div>`).join('') || '<p class="mu">No income in this period. Tap + Income.</p>'}</div>`;
     const budget = `<div class="card"><b>Budget</b>${bud ? `<div class="bar"><i style="width:${Math.min(100, tot / bud * 100)}%"></i></div><span class="mu">${rm(tot)} of ${rm(bud)} · ${tot > bud ? 'over budget' : rm(bud - tot) + ' left'}</span>` : '<p class="mu">No budget set yet.</p>'}<br><button class="btn" style="margin-top:10px" data-a="bud">${b ? 'Change' : 'Set'} monthly budget</button></div>`;
     const byPerson = `<div class="card"><h2>Spending by person</h2>${two.map(u => { const v = by(e => e.paidBy === u); return `<div class="row"><b style="width:64px">${c.esc(c.nameOf(u))}</b><div class="grow"><div class="bar"><i style="width:${tot ? v / tot * 100 : 0}%"></i></div></div><b>${rm(v)}</b></div>`; }).join('')}<span class="mu">Shared ${rm(by(e => e.shared))} · Personal ${rm(by(e => !e.shared))}</span></div>`;
@@ -119,10 +135,12 @@ export function initMoney(c) {
 
   function incSheet(i) {
     const two = ids(), def = i ? i.person : (two.find(u => c.nameOf(u) === mview) || c.user().uid);
-    c.sheet(i ? 'Edit income' : 'Add income', `<label class="mu">Amount (RM)</label><input id="n-a" type="number" inputmode="decimal" value="${i ? i.amount : ''}"><label class="mu">For which month</label><input id="n-m" type="month" value="${c.esc(i ? i.month : (mp === 'Year' ? ym(new Date()) : mk))}"><label class="mu">Who earned it</label><select id="n-p">${two.map(u => `<option ${u === def ? 'selected' : ''}>${c.esc(c.nameOf(u))}</option>`).join('')}</select><label class="mu">Source</label><select id="n-s">${['Salary', 'Bonus', 'Allowance', 'Business', 'Gift', 'Other'].map(x => `<option ${(i && i.source) === x ? 'selected' : ''}>${x}</option>`).join('')}</select><label class="mu">Note</label><input id="n-n" value="${c.esc(i && i.note)}">${i ? '' : '<label class="mu">Also add the same amount for the next … months (0 = just this month)</label><input id="n-r" type="number" inputmode="numeric" value="0">'}`, () => {
-      const amount = parseFloat($('#n-a').value), month = $('#n-m').value;
+    c.sheet(i ? 'Edit income' : 'Add income', `<label class="mu">Amount (RM)</label><input id="n-a" type="text" inputmode="decimal" value="${i ? i.amount : ''}"><label class="mu">For which month</label><input id="n-m" type="month" value="${c.esc(i ? i.month : (mp === 'Year' ? ym(new Date()) : mk))}"><label class="mu">Who earned it</label><select id="n-p">${two.map(u => `<option ${u === def ? 'selected' : ''}>${c.esc(c.nameOf(u))}</option>`).join('')}</select><label class="mu">Source</label><select id="n-s">${['Salary', 'Bonus', 'Allowance', 'Business', 'Gift', 'Other'].map(x => `<option ${(i && i.source) === x ? 'selected' : ''}>${x}</option>`).join('')}</select><label class="mu">Note</label><input id="n-n" value="${c.esc(i && i.note)}">${i ? '' : '<label class="mu">Also add the same amount for the next … months (0 = just this month)</label><input id="n-r" type="number" inputmode="numeric" value="0">'}`, () => {
+      const amount = num($('#n-a').value), month = $('#n-m').value;
       if (!(amount > 0) || !/^\d{4}-\d{2}$/.test(month)) { c.toast('Please add an amount and a month'); return false; }
       const base = {amount, person: two.find(u => c.nameOf(u) === $('#n-p').value) || c.user().uid, source: $('#n-s').value, note: $('#n-n').value.trim()};
+      mp = 'Month'; mk = month; if (mview !== 'Combined') mview = c.nameOf(base.person);
+      c.toast(`Income saved: ${rm(amount)} for ${lbl(month)} (${c.nameOf(base.person)})`); c.redraw();
       if (i) updateDoc(dref('income', i.id), {...base, month, updatedAt: serverTimestamp()}).catch(err);
       else for (let k = 0; k <= Math.min(11, parseInt($('#n-r').value) || 0); k++) addDoc(col('income'), {...base, month: shift(month, k), createdBy: c.user().uid, createdAt: serverTimestamp()}).catch(err);
     }, i && (() => deleteDoc(dref('income', i.id)).catch(err)));
@@ -141,8 +159,8 @@ export function initMoney(c) {
 
   function expSheet(e) {
     let receipt = null, busy = false;
-    c.sheet(e ? 'Edit expense' : 'Add expense', `<label class="mu">Amount (RM)</label><input id="e-a" type="number" inputmode="decimal" value="${e ? e.amount : ''}"><label class="mu">Category</label><select id="e-c">${CATS.map(k => `<option ${e && e.category === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Date</label><input id="e-d" type="date" value="${c.esc(e ? e.date : c.ymd(new Date()))}"><label class="mu">Who paid</label><select id="e-p">${opts(e ? e.paidBy : c.user().uid)}</select><label class="mu">Shared or personal</label><select id="e-s"><option value="1">Shared</option><option value="0" ${e && !e.shared ? 'selected' : ''}>Personal</option></select><label class="mu">Description</label><input id="e-t" value="${c.esc(e && e.description)}"><label class="mu">Receipt photo (optional)</label><div class="pills" style="padding:0 0 8px"><button class="pill" id="e-cam" type="button">📷 Take photo</button><button class="pill" id="e-gal" type="button">🖼️ From gallery</button>${e && e.receipt ? '<button class="pill" id="e-view" type="button">🧾 View receipt</button>' : ''}</div><p class="mu" id="e-msg"></p>`, () => {
-      const amount = parseFloat($('#e-a').value), date = $('#e-d').value;
+    c.sheet(e ? 'Edit expense' : 'Add expense', `<label class="mu">Amount (RM)</label><input id="e-a" type="text" inputmode="decimal" value="${e ? e.amount : ''}"><label class="mu">Category</label><select id="e-c">${CATS.map(k => `<option ${e && e.category === k ? 'selected' : ''}>${k}</option>`).join('')}</select><label class="mu">Date</label><input id="e-d" type="date" value="${c.esc(e ? e.date : c.ymd(new Date()))}"><label class="mu">Who paid</label><select id="e-p">${opts(e ? e.paidBy : c.user().uid)}</select><label class="mu">Shared or personal</label><select id="e-s"><option value="1">Shared</option><option value="0" ${e && !e.shared ? 'selected' : ''}>Personal</option></select><label class="mu">Description</label><input id="e-t" value="${c.esc(e && e.description)}"><label class="mu">Receipt photo (optional)</label><div class="pills" style="padding:0 0 8px"><button class="pill" id="e-cam" type="button">📷 Take photo</button><button class="pill" id="e-gal" type="button">🖼️ From gallery</button>${e && e.receipt ? '<button class="pill" id="e-view" type="button">🧾 View receipt</button>' : ''}</div><p class="mu" id="e-msg"></p>`, () => {
+      const amount = num($('#e-a').value), date = $('#e-d').value;
       if (!(amount > 0) || !date) { c.toast('Please add an amount and date'); return false; }
       const data = {amount, category: $('#e-c').value, date, paidBy: $('#e-p').value, shared: $('#e-s').value === '1', description: $('#e-t').value.trim(), updatedBy: c.user().uid, updatedAt: serverTimestamp()};
       if (busy) { c.toast('The photo is still loading…'); return false; }
@@ -171,8 +189,8 @@ export function initMoney(c) {
   }
 
   function budSheet() {
-    c.sheet('Monthly budget', `<label class="mu">Budget per month (RM)</label><input id="u-b" type="number" inputmode="decimal" value="${c.hh().budget || ''}">`, () => {
-      const v = parseFloat($('#u-b').value);
+    c.sheet('Monthly budget', `<label class="mu">Budget per month (RM)</label><input id="u-b" type="text" inputmode="decimal" value="${c.hh().budget || ''}">`, () => {
+      const v = num($('#u-b').value);
       if (!(v >= 0)) return false;
       setDoc(c.hhRef(), {budget: v}, {merge: true}).catch(err);
     });
